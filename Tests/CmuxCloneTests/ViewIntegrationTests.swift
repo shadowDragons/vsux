@@ -237,6 +237,110 @@ final class ViewIntegrationTests: XCTestCase {
         XCTAssertTrue(model.selectedDocument?.isPreview == false)
     }
 
+    @MainActor func testFileTreeAcceptsExternalFileURLsAtFolderFileAndBlankTargets() async throws {
+        _ = NSApplication.shared
+        let manager = FileManager.default
+        let base = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = base.appendingPathComponent("workspace")
+        let folder = root.appendingPathComponent("ui 参考")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: base) }
+        try Data().write(to: root.appendingPathComponent("existing.txt"))
+        let model = FileWorkspaceModel(rootURL: root)
+        let preferences = Preferences.shared
+        let originalZoom = preferences.interfaceZoomLevel
+        preferences.setInterfaceZoomLevel(-1)
+        defer { preferences.setInterfaceZoomLevel(originalZoom) }
+        let host = WorkbenchHostingView(rootView: FileExplorerView(model: model))
+        let window = PointerCursorWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 420),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        settle()
+        host.layoutSubtreeIfNeeded()
+
+        typealias Target = FileTreeInteraction.InteractionView
+        func targets(in view: NSView) -> [Target] {
+            if let target = view as? Target { return [target] }
+            return view.subviews.flatMap(targets(in:))
+        }
+        let targets = targets(in: host).filter { $0.onClick != nil }
+            .sorted { $0.convert(.zero, to: nil).y > $1.convert(.zero, to: nil).y }
+        XCTAssertEqual(targets.count, 4)
+        guard targets.count == 4 else { return }
+        XCTAssertGreaterThan(targets[3].bounds.height, 100)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let drag = FileTreeTestDrag(window: window, pasteboard: pasteboard)
+        func center(of target: Target) -> NSPoint {
+            target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        }
+        // AppKit's window dispatcher uses this selector to choose a view before sending draggingEntered.
+        let findDragTarget = NSSelectorFromString("_findDragTargetFrom:")
+        guard window.responds(to: findDragTarget) else { throw XCTSkip("AppKit drop target lookup changed") }
+        func nativeTarget() -> Target? {
+            window.perform(findDragTarget, with: drag)?.takeUnretainedValue() as? Target
+        }
+
+        pasteboard.setString("a path as text", forType: .string)
+        drag.draggingLocation = center(of: targets[1])
+        XCTAssertNil(nativeTarget())
+
+        var dropPoints = targets.map(center(of:))
+        dropPoints.append(NSPoint(x: 22, y: host.bounds.height - 19 * preferences.zoomFactor))
+        dropPoints.append(NSPoint(x: 2, y: host.bounds.height - (38 + 27 + 32 + 2) * preferences.zoomFactor))
+        let destinations = [root, folder, root, root, root, root]
+        // A copy updates the tree layout. Drop onto the existing file and empty space before the new rows appear.
+        for index in [3, 2, 4, 5, 0, 1] {
+            let destination = destinations[index]
+            let source = base.appendingPathComponent("external-\(index).bin")
+            let data = Data([0, UInt8(index)])
+            try data.write(to: source)
+            pasteboard.clearContents()
+            XCTAssertTrue(pasteboard.writeObjects([source as NSURL]))
+            drag.draggingLocation = dropPoints[index]
+            guard let target = nativeTarget() else {
+                XCTFail("No AppKit drop destination at \(drag.draggingLocation), target \(index)")
+                continue
+            }
+            XCTAssertEqual(target.draggingEntered(drag), .copy)
+            XCTAssertTrue(target.prepareForDragOperation(drag))
+            XCTAssertTrue(target.performDragOperation(drag))
+            let copy = destination.appendingPathComponent(source.lastPathComponent)
+            for _ in 0..<100 where !manager.fileExists(atPath: copy.path) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(try Data(contentsOf: copy), data)
+        }
+
+        let pasteSource = base.appendingPathComponent("clipboard.bin")
+        try Data([0, 4]).write(to: pasteSource)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects([pasteSource as NSURL]))
+        let folderPoint = center(of: targets[1])
+        try clickFileRow(folderPoint, in: window)
+        XCTAssertEqual(model.selectedImportDirectory.path, folder.path)
+        let responder = try XCTUnwrap(window.firstResponder as? Target)
+        XCTAssertTrue(responder.responds(to: #selector(NSText.paste(_:))))
+        let accept = Timer(timeInterval: 0.05, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                if NSApp.modalWindow != nil {
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                    timer.invalidate()
+                }
+            }
+        }
+        RunLoop.main.add(accept, forMode: .modalPanel)
+        defer { accept.invalidate() }
+        responder.pasteFiles(from: pasteboard)
+        let pasted = folder.appendingPathComponent(pasteSource.lastPathComponent)
+        for _ in 0..<100 where !manager.fileExists(atPath: pasted.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(try Data(contentsOf: pasted), Data([0, 4]))
+    }
+
     @MainActor private func clickFileRow(_ point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = [], count: Int = 1) throws {
         let timestamp = ProcessInfo.processInfo.systemUptime
         for (type, delay) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseUp, 0.01)] {
@@ -470,6 +574,32 @@ final class ViewIntegrationTests: XCTestCase {
             }
         }
     }
+}
+
+@MainActor private final class FileTreeTestDrag: NSObject, NSDraggingInfo {
+    let draggingDestinationWindow: NSWindow?
+    let draggingPasteboard: NSPasteboard
+    let draggingSourceOperationMask: NSDragOperation = .copy
+    var draggingLocation: NSPoint = .zero
+    let draggedImageLocation: NSPoint = .zero
+    let draggedImage: NSImage? = nil
+    let draggingSource: Any? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 0
+    let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+    init(window: NSWindow, pasteboard: NSPasteboard) {
+        draggingDestinationWindow = window
+        draggingPasteboard = pasteboard
+    }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?,
+                                classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }
 
 @MainActor private final class CursorFixtureState: ObservableObject {

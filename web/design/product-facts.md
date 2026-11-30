@@ -83,3 +83,9 @@ Verified against SSHConnections, SSHCredentials, SSHWorkspaceRuntime, SSHWorkspa
 
 - Idle local terminals can close without a confirmation when the shell is waiting for input and has no jobs.
 - Closing one tab leaves commands in other tabs running. Terminals with active jobs still require confirmation.
+
+## v1.1.6 release, 2026-11-30
+
+- Copy Finder files and folders into the workspace by dropping them on the file sidebar or pasting with Command-V.
+- Dropping on a folder copies into it. The file toolbar and empty space copy into the workspace root.
+- Confirm before replacing a same-name item on drop. Paste keeps both items by naming the new copy.

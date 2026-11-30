@@ -17,7 +17,7 @@ struct FileTreeRow: Identifiable {
 }
 
 enum LocalFileError: LocalizedError {
-    case invalidName, outsideRoot, symbolicLink, tooLarge, binary, unsaved, changedOnDisk
+    case invalidName, outsideRoot, symbolicLink, tooLarge, binary, unsaved, changedOnDisk, recursiveCopy
     var errorDescription: String? {
         switch self {
         case .invalidName: return L("名称不能为空，且不能包含 /、换行或使用 .、..。")
@@ -27,6 +27,7 @@ enum LocalFileError: LocalizedError {
         case .binary: return L("此文件不是 UTF-8 文本，无法在代码编辑器中打开。")
         case .unsaved: return L("文件有未保存的更改，请先保存或关闭该文件。")
         case .changedOnDisk: return L("文件已被其他程序修改。请重新载入，或明确选择覆盖磁盘文件。")
+        case .recursiveCopy: return L("无法将文件夹复制到自身或其子文件夹中。")
         }
     }
 }
@@ -154,7 +155,7 @@ final class FileWorkspaceModel: ObservableObject {
             if children[directory.path] != items { children[directory.path] = items }
         } catch { self.error = L("无法读取目录：\(error.localizedDescription)") }
     }
-    func open(_ url: URL, preview: Bool = true) {
+    func open(_ url: URL, preview: Bool = true, skipUnsupported: Bool = false) {
         do {
             let url = try checked(url)
             if let current = documents.first(where: { $0.url == url }) {
@@ -173,6 +174,8 @@ final class FileWorkspaceModel: ObservableObject {
             }
             documents.append(document); selectedDocumentID = document.id
             documentObservers[document.id] = document.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        } catch LocalFileError.tooLarge where skipUnsupported {
+        } catch LocalFileError.binary where skipUnsupported {
         } catch { self.error = L("打开失败：\(error.localizedDescription)") }
     }
     func update(_ document: LocalFileDocument, text: String) {
@@ -246,6 +249,143 @@ final class FileWorkspaceModel: ObservableObject {
         children = children.filter { $0.key != source.path && !$0.key.hasPrefix(source.path + "/") }
         refresh()
     }
+    enum ImportMethod { case drop, paste }
+
+    func importDirectory(for item: FileTreeItem?) -> URL {
+        guard let item else { return rootURL }
+        return item.isDirectory && !item.isSymbolicLink ? item.url : item.url.deletingLastPathComponent()
+    }
+
+    var selectedImportDirectory: URL {
+        guard let selectedPath else { return rootURL }
+        let url = URL(fileURLWithPath: selectedPath)
+        let item = children[url.deletingLastPathComponent().path]?.first { $0.id == selectedPath }
+        // A filtered result can be in a directory that the tree has never loaded.
+        return item.map(importDirectory(for:)) ?? url.deletingLastPathComponent()
+    }
+
+    func importFiles(_ sources: [URL], into directory: URL, method: ImportMethod,
+                     confirmReplacement: (URL) -> Bool = { _ in false }) async -> [URL] {
+        var imported: [URL] = []
+        var failure: String?
+        var seen: Set<String> = []
+        for source in sources where source.isFileURL {
+            let source = source.standardizedFileURL
+            guard seen.insert(source.path).inserted else { continue }
+            do {
+                let parent = try checked(directory)
+                if let destination = try await importItem(source, into: parent, method: method, confirmReplacement: confirmReplacement) {
+                    imported.append(destination)
+                }
+            } catch {
+                failure = failure ?? L("无法导入“\(source.lastPathComponent)”：\(error.localizedDescription)")
+            }
+        }
+        if let first = imported.first {
+            var parent = first.deletingLastPathComponent()
+            while parent.path != rootURL.path {
+                expandedPaths.insert(parent.path)
+                parent.deleteLastPathComponent()
+            }
+            refresh()
+            selectPath(first.path)
+        }
+        if let failure { error = failure }
+        return imported
+    }
+
+    private func importItem(_ source: URL, into parent: URL, method: ImportMethod,
+                            confirmReplacement: (URL) -> Bool) async throws -> URL? {
+        let manager = fileManager
+        let name = source.lastPathComponent
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw LocalFileError.invalidName }
+        let sourceAttributes = try manager.attributesOfItem(atPath: source.path)
+        let type = sourceAttributes[.type] as? FileAttributeType
+        let isDirectory = type == .typeDirectory
+        var parent = parent
+        if isDirectory {
+            var relationship: FileManager.URLRelationship = .other
+            try manager.getRelationship(&relationship, ofDirectoryAt: source, toItemAt: parent)
+            if relationship == .same, method == .paste, parent.path != rootURL.path {
+                parent = try checked(parent.deletingLastPathComponent())
+            } else if relationship != .other {
+                throw LocalFileError.recursiveCopy
+            }
+        }
+
+        let originalDestination = parent.appendingPathComponent(name)
+        let existing = try? manager.attributesOfItem(atPath: originalDestination.path)
+        if method == .drop, let existing {
+            if existing[.systemNumber] as? NSNumber == sourceAttributes[.systemNumber] as? NSNumber,
+               existing[.systemFileNumber] as? NSNumber == sourceAttributes[.systemFileNumber] as? NSNumber { return nil }
+            _ = try checked(originalDestination)
+            if existing[.type] as? FileAttributeType == .typeDirectory {
+                var relationship: FileManager.URLRelationship = .other
+                try manager.getRelationship(&relationship, ofDirectoryAt: originalDestination, toItemAt: source)
+                guard relationship == .other else { throw LocalFileError.recursiveCopy }
+            }
+            guard confirmReplacement(originalDestination) else { return nil }
+        }
+
+        // Stage on the destination volume so a failed copy cannot leave a partial file or folder in the tree.
+        let copyParent = parent
+        let staging = try await Task.detached(priority: .userInitiated) {
+            let directory = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                            appropriateFor: copyParent, create: true)
+            do {
+                try manager.copyItem(at: source, to: directory.appendingPathComponent(name))
+                return directory
+            } catch {
+                try? manager.removeItem(at: directory)
+                throw error
+            }
+        }.value
+        defer { try? manager.removeItem(at: staging) }
+        _ = try checked(parent)
+        let stagedItem = staging.appendingPathComponent(name)
+
+        if method == .drop, let existing {
+            let destination = try checked(originalDestination)
+            let current = try manager.attributesOfItem(atPath: destination.path)
+            guard current[.systemFileNumber] as? NSNumber == existing[.systemFileNumber] as? NSNumber,
+                  current[.modificationDate] as? Date == existing[.modificationDate] as? Date else {
+                throw LocalFileError.changedOnDisk
+            }
+            let affected = documents.filter { isAtOrBelow($0.url.path, destination.path) }
+            guard !affected.contains(where: \.isDirty) else { throw LocalFileError.unsaved }
+            // Swap keeps the existing item present until the replacement is ready.
+            guard renamex_np(stagedItem.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if isDirectory || existing[.type] as? FileAttributeType == .typeDirectory || type == .typeSymbolicLink {
+                for document in affected { _ = close(document) }
+                expandedPaths = expandedPaths.filter { ($0 == destination.path && isDirectory) || !isAtOrBelow($0, destination.path) }
+                children = children.filter { !isAtOrBelow($0.key, destination.path) }
+            }
+            return destination
+        }
+
+        var destination = originalDestination
+        while renamex_np(stagedItem.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            guard method == .paste, code == .EEXIST else { throw POSIXError(code) }
+            destination = parent.appendingPathComponent(nextCopyName(destination.lastPathComponent, isDirectory: isDirectory))
+        }
+        return destination
+    }
+
+    private func nextCopyName(_ name: String, isDirectory: Bool) -> String {
+        let suffix = isDirectory ? "" : (name as NSString).pathExtension
+        let stem = suffix.isEmpty ? name : (name as NSString).deletingPathExtension
+        let copy: String
+        if let range = stem.range(of: #" copy [0-9]+$"#, options: .regularExpression),
+           let number = Int(stem[range].dropFirst(6)), number < Int.max {
+            copy = "\(stem[..<range.lowerBound]) copy \(number + 1)"
+        } else {
+            copy = stem.hasSuffix(" copy") ? stem + " 2" : stem + " copy"
+        }
+        return suffix.isEmpty ? copy : copy + "." + suffix
+    }
     func trash(_ item: FileTreeItem) throws {
         try trash([item])
     }
@@ -289,7 +429,7 @@ final class FileWorkspaceModel: ObservableObject {
         }
     }
     private func isAtOrBelow(_ path: String, _ directory: String) -> Bool {
-        path == directory || path.hasPrefix(directory + "/")
+        path == directory || path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")
     }
     func relativePath(_ url: URL) -> String {
         let path = url.path
@@ -302,7 +442,7 @@ final class FileWorkspaceModel: ObservableObject {
     }
     private func checked(_ url: URL, permitSymlink: Bool = false) throws -> URL {
         let normalized = url.standardizedFileURL
-        guard normalized.path == rootURL.path || normalized.path.hasPrefix(rootURL.path + "/") else { throw LocalFileError.outsideRoot }
+        guard isAtOrBelow(normalized.path, rootURL.path) else { throw LocalFileError.outsideRoot }
         if !permitSymlink {
             let resolved = normalized.resolvingSymlinksInPath()
             guard resolved == normalized else { throw LocalFileError.symbolicLink }

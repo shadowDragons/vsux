@@ -9,6 +9,7 @@ struct FileExplorerView: View {
     @State private var indexedFiles: [URL] = []
     @State private var filteredFiles: [QuickOpenResult] = []
     @State private var indexingFiles = false
+    @State private var visible = false
     @State private var indexTask: Task<Void, Never>?
     @State private var filterTask: Task<Void, Never>?
     var body: some View {
@@ -37,6 +38,8 @@ struct FileExplorerView: View {
                 Text(model.rootURL.lastPathComponent.isEmpty ? model.rootURL.path : model.rootURL.lastPathComponent).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 0)
             }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 27).help(model.rootURL.path)
+                .overlay { rootInteraction() }
+                .contextMenu { pasteButton(into: model.rootURL) }
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
                 TextField(L("筛选文件名"), text: $model.filter).textFieldStyle(.plain)
@@ -51,34 +54,51 @@ struct FileExplorerView: View {
             .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color(nsColor: .separatorColor)) }
             .padding(.horizontal, 9).padding(.bottom, 5)
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if model.filter.isEmpty {
-                        ForEach(rows) { row in fileRow(row, items: items, selection: selection) }
-                        if rows.isEmpty {
-                            Text(L("此目录为空")).font(.system(size: 12)).foregroundStyle(.tertiary).padding(16)
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if model.filter.isEmpty {
+                                ForEach(rows) { row in fileRow(row, items: items, selection: selection) }
+                            } else {
+                                ForEach(filteredFiles) { result in filteredFileRow(result, items: items, selection: selection) }
+                            }
                         }
-                    } else {
-                        ForEach(filteredFiles) { result in filteredFileRow(result, items: items, selection: selection) }
-                        if filteredFiles.isEmpty {
-                            Text(indexingFiles ? L("正在读取文件…") : L("未找到文件"))
-                                .font(.system(size: 12)).foregroundStyle(.tertiary).padding(16)
+                        VStack(alignment: .leading, spacing: 0) {
+                            if items.isEmpty {
+                                Text(model.filter.isEmpty ? L("此目录为空") : indexingFiles ? L("正在读取文件…") : L("未找到文件"))
+                                    .font(.system(size: 12)).foregroundStyle(.tertiary).padding(16)
+                            }
+                            Spacer(minLength: 0)
                         }
-                    }
-                }.padding(.vertical, 5)
-            }.contextMenu {
-                Button(L("新建文件…")) { create(directory: false) }
-                Button(L("新建文件夹…")) { create(directory: true) }
-                Button(L("刷新")) { model.refresh() }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .overlay { rootInteraction() }
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button(L("新建文件…")) { create(directory: false) }
+                            Button(L("新建文件夹…")) { create(directory: true) }
+                            pasteButton(into: model.rootURL)
+                            Button(L("刷新")) { model.refresh() }
+                        }
+                    }.padding(.top, 5).frame(minHeight: viewport.size.height, alignment: .topLeading)
+                }
             }
             FileErrorBanner(model: model)
-        }.background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
-            .onAppear { model.refresh(); model.startWatching(); loadFileIndex() }
+        }.background {
+            Color(nsColor: .controlBackgroundColor).opacity(0.5)
+                .background {
+                    // AppKit prefers the nearer row target. The panel receives drops in the gaps.
+                    FileTreeInteraction(onDrop: { urls in
+                        importFiles(urls, into: model.rootURL, method: .drop)
+                    }).accessibilityHidden(true)
+                }
+        }
+            .onAppear { visible = true; model.refresh(); model.startWatching(); loadFileIndex() }
             .onChange(of: model.filter) { _, _ in
                 filteredFiles = []
                 updateFilteredFiles()
             }
-            .onDisappear { model.stopWatching(); indexTask?.cancel(); filterTask?.cancel() }
+            .onDisappear { visible = false; model.stopWatching(); indexTask?.cancel(); filterTask?.cancel() }
     }
     private func loadFileIndex() {
         indexTask?.cancel()
@@ -120,9 +140,9 @@ struct FileExplorerView: View {
         }.padding(.leading, 10).padding(.trailing, 10).frame(height: 25)
             .background(model.selectedPaths.contains(item.id) ? Color.accentColor.opacity(0.13) : .clear)
             .contentShape(Rectangle()).pointingHandCursor().help(result.path)
-            .overlay { FileRowClick { event in
+            .overlay { interaction(for: item) { event in
                 click(item, in: items, event: event) { openFilteredFile(result.url, preview: event.clickCount < 2) }
-            }.accessibilityHidden(true) }
+            } }
             .accessibilityAddTraits(model.selectedPaths.contains(item.id) ? .isSelected : [])
             .accessibilityAction { openFilteredFile(result.url, preview: true) }
             .contextMenu {
@@ -131,6 +151,7 @@ struct FileExplorerView: View {
                     Button(L("打开并保留")) { openFilteredFile(result.url, preview: false) }
                     Divider()
                 }
+                pasteButton(into: model.importDirectory(for: item))
                 trashButton(targets)
             }
     }
@@ -151,9 +172,9 @@ struct FileExplorerView: View {
         }.padding(.leading, CGFloat(10 + row.depth * 14)).padding(.trailing, 10).frame(height: 25)
             .background(model.selectedPaths.contains(item.id) ? Color.accentColor.opacity(0.13) : .clear)
             .contentShape(Rectangle()).pointingHandCursor().help(item.url.path)
-            .overlay { FileRowClick { event in
+            .overlay { interaction(for: item) { event in
                 click(item, in: items, event: event) { activate(item, preview: event.clickCount < 2) }
-            }.accessibilityHidden(true) }
+            } }
             .accessibilityElement(children: .combine).accessibilityLabel(item.name + (item.isDirectory ? L("，文件夹") : L("，文件")))
             .accessibilityAddTraits(model.selectedPaths.contains(item.id) ? .isSelected : [])
             .accessibilityAction { activate(item, preview: true) }
@@ -172,8 +193,46 @@ struct FileExplorerView: View {
                     Button(L("复制路径")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(item.url.path, forType: .string) }
                     Divider()
                 }
+                pasteButton(into: model.importDirectory(for: item))
                 trashButton(targets)
             }
+    }
+    private func rootInteraction() -> some View {
+        interaction(for: nil) { _ in model.selectPath(nil) }
+    }
+
+    private func interaction(for item: FileTreeItem?, click: @escaping (NSEvent) -> Void) -> some View {
+        FileTreeInteraction(onClick: click, onDrop: { urls in
+            importFiles(urls, into: model.importDirectory(for: item), method: .drop)
+        }, onPaste: { urls in
+            paste(urls, into: model.selectedImportDirectory)
+        }).accessibilityHidden(true)
+    }
+
+    private func pasteButton(into directory: URL) -> some View {
+        Button(L("粘贴")) { paste(FileTreeInteraction.InteractionView.fileURLs(in: .general), into: directory) }
+    }
+
+    private func paste(_ urls: [URL], into directory: URL) {
+        guard !urls.isEmpty else { return }
+        let title = urls.count == 1 ? L("粘贴“\(urls[0].lastPathComponent)”？") : L("粘贴 \(urls.count) 项？")
+        guard confirm(title: title, detail: L("文件将复制到“\(directory.lastPathComponent)”。"), action: L("粘贴")) else { return }
+        importFiles(urls, into: directory, method: .paste)
+    }
+
+    private func importFiles(_ urls: [URL], into directory: URL, method: FileWorkspaceModel.ImportMethod) {
+        Task {
+            let imported = await model.importFiles(urls, into: directory, method: method) { destination in
+                confirm(title: L("替换“\(destination.lastPathComponent)”？"),
+                        detail: L("现有文件或文件夹及其内容将被替换。"), action: L("替换"))
+            }
+            guard visible, let first = imported.first else { return }
+            loadFileIndex()
+            if urls.count == 1, (try? first.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                model.open(first, preview: false, skipUnsupported: true)
+                if model.selectedDocument?.url.path == first.path { onOpen() }
+            }
+        }
     }
     private func click(_ item: FileTreeItem, in items: [FileTreeItem], event: NSEvent, activate: () -> Void) {
         let modifiers = event.modifierFlags
@@ -239,29 +298,6 @@ struct FileExplorerView: View {
         case .python: return .yellow
         case .shell: return .green
         default: return .secondary
-        }
-    }
-}
-
-private struct FileRowClick: NSViewRepresentable {
-    let action: (NSEvent) -> Void
-
-    func makeNSView(context: Context) -> ClickView { ClickView() }
-    func updateNSView(_ view: ClickView, context: Context) { view.action = action }
-
-    final class ClickView: NSView {
-        var action: ((NSEvent) -> Void)?
-
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            // Leave other mouse events to SwiftUI, including the context menu.
-            guard NSApp.currentEvent?.type == .leftMouseDown,
-                  NSApp.currentEvent?.modifierFlags.contains(.control) != true else { return nil }
-            return super.hitTest(point)
-        }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) {}
-        override func mouseUp(with event: NSEvent) {
-            if bounds.contains(convert(event.locationInWindow, from: nil)) { action?(event) }
         }
     }
 }

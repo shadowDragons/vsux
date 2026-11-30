@@ -99,6 +99,34 @@
     "zh": "复制路径",
     "en": "Copy Path"
   },
+  "paste_file_item": {
+    "zh": "粘贴“{0}”？",
+    "en": "Paste “{0}”?"
+  },
+  "paste_file_items": {
+    "zh": "粘贴 {0} 项？",
+    "en": "Paste {0} items?"
+  },
+  "paste_file_destination": {
+    "zh": "文件将复制到“{0}”。",
+    "en": "The items will be copied into “{0}”."
+  },
+  "replace_imported_item": {
+    "zh": "替换“{0}”？",
+    "en": "Replace “{0}”?"
+  },
+  "replace_imported_item_detail": {
+    "zh": "现有文件或文件夹及其内容将被替换。",
+    "en": "The existing file or folder and its contents will be replaced."
+  },
+  "cannot_import_file": {
+    "zh": "无法导入“{0}”：{1}",
+    "en": "Could not import “{0}”: {1}"
+  },
+  "cannot_copy_directory_into_itself": {
+    "zh": "无法将文件夹复制到自身或其子文件夹中。",
+    "en": "A folder cannot be copied into itself or one of its subfolders."
+  },
   "move_to_trash": {
     "zh": "移到废纸篓…",
     "en": "Move to Trash…"
