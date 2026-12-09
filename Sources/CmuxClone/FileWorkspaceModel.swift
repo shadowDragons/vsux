@@ -241,13 +241,125 @@ final class FileWorkspaceModel: ObservableObject {
         let destination = source.deletingLastPathComponent().appendingPathComponent(try checkedName(name), isDirectory: item.isDirectory)
         if source == destination { return }
         try fileManager.moveItem(at: source, to: destination)
+        remapMovedItem(from: source, to: destination)
+        refresh()
+    }
+
+    private func remapMovedItem(from source: URL, to destination: URL) {
         for document in documents where document.url.path == source.path || document.url.path.hasPrefix(source.path + "/") {
             let suffix = String(document.url.path.dropFirst(source.path.count))
             document.url = URL(fileURLWithPath: destination.path + suffix)
         }
         expandedPaths = Set(expandedPaths.map { $0 == source.path || $0.hasPrefix(source.path + "/") ? destination.path + $0.dropFirst(source.path.count) : $0 })
         children = children.filter { $0.key != source.path && !$0.key.hasPrefix(source.path + "/") }
-        refresh()
+        selectionAnchor = selectionAnchor.map { isAtOrBelow($0, source.path) ? destination.path + $0.dropFirst(source.path.count) : $0 }
+        selectedPaths = Set(selectedPaths.map { isAtOrBelow($0, source.path) ? destination.path + $0.dropFirst(source.path.count) : $0 })
+    }
+
+    func dragSources(for item: FileTreeItem) -> [URL] {
+        if !selectedPaths.contains(item.id) { selectPath(item.id) }
+        return selectedPaths.sorted().map { URL(fileURLWithPath: $0) }
+    }
+
+    func checkedDragSources(_ sources: [URL], into directory: URL, copy: Bool) throws -> [URL] {
+        let parent = try checked(directory)
+        let attributes = try fileManager.attributesOfItem(atPath: parent.path)
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw LocalFileError.invalidName }
+        let urls = try sources.map { source -> URL in
+            let url = try checked(source)
+            guard url.path != rootURL.path else { throw LocalFileError.outsideRoot }
+            guard !isAtOrBelow(parent.path, url.path) else { throw LocalFileError.recursiveCopy }
+            let attributes = try fileManager.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType != .typeSymbolicLink else { throw LocalFileError.symbolicLink }
+            if attributes[.type] as? FileAttributeType == .typeDirectory {
+                var relationship: FileManager.URLRelationship = .other
+                try fileManager.getRelationship(&relationship, ofDirectoryAt: url, toItemAt: parent)
+                guard relationship == .other else { throw LocalFileError.recursiveCopy }
+            }
+            return url
+        }
+        let paths = Set(urls.map(\.path))
+        var seen: Set<String> = []
+        let targets = urls.filter { url in
+            seen.insert(url.path).inserted && !paths.contains { $0 != url.path && isAtOrBelow(url.path, $0) }
+        }
+        guard copy || !targets.contains(where: { $0.deletingLastPathComponent().path == parent.path }) else {
+            throw LocalFileError.invalidName
+        }
+        return targets
+    }
+
+    func canDropFiles(_ sources: [URL], into directory: URL, copy: Bool) -> Bool {
+        guard let targets = try? checkedDragSources(sources, into: directory, copy: copy) else { return false }
+        return !targets.isEmpty
+    }
+
+    @discardableResult
+    func moveFiles(_ sources: [URL], into directory: URL,
+                   confirmReplacement: (URL) -> Bool = { _ in false }) throws -> [URL] {
+        let parent = try checked(directory)
+        let targets = try checkedDragSources(sources, into: parent, copy: false)
+        var moved: [URL] = []
+        defer {
+            if !moved.isEmpty {
+                var ancestor = parent
+                while ancestor.path != rootURL.path {
+                    expandedPaths.insert(ancestor.path)
+                    ancestor.deleteLastPathComponent()
+                }
+                selectedPaths = Set(moved.map(\.path))
+                selectionAnchor = moved.first?.path
+                refresh()
+            }
+        }
+        for source in targets {
+            let destination = parent.appendingPathComponent(source.lastPathComponent)
+            if let existing = try? fileManager.attributesOfItem(atPath: destination.path) {
+                _ = try checked(destination)
+                guard existing[.type] as? FileAttributeType != .typeSymbolicLink else { throw LocalFileError.symbolicLink }
+                if existing[.type] as? FileAttributeType == .typeDirectory {
+                    var relationship: FileManager.URLRelationship = .other
+                    try fileManager.getRelationship(&relationship, ofDirectoryAt: destination, toItemAt: source)
+                    guard relationship == .other else { throw LocalFileError.recursiveCopy }
+                }
+                let original = try fileManager.attributesOfItem(atPath: source.path)
+                guard confirmReplacement(destination) else { continue }
+                _ = try checkedDragSources([source], into: parent, copy: false)
+                _ = try checked(destination)
+                for (url, attributes) in [(source, original), (destination, existing)] {
+                    let current = try fileManager.attributesOfItem(atPath: url.path)
+                    guard current[.systemNumber] as? NSNumber == attributes[.systemNumber] as? NSNumber,
+                          current[.systemFileNumber] as? NSNumber == attributes[.systemFileNumber] as? NSNumber,
+                          current[.modificationDate] as? Date == attributes[.modificationDate] as? Date else {
+                        throw LocalFileError.changedOnDisk
+                    }
+                }
+                let affected = documents.filter { isAtOrBelow($0.url.path, destination.path) }
+                guard !affected.contains(where: \.isDirty) else { throw LocalFileError.unsaved }
+                // Keep both complete items until the swap and backup have committed.
+                let staging = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                  appropriateFor: parent, create: true)
+                defer { try? fileManager.removeItem(at: staging) }
+                guard renamex_np(source.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if renamex_np(source.path, staging.appendingPathComponent("replaced").path, UInt32(RENAME_EXCL)) != 0 {
+                    let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+                    _ = renamex_np(source.path, destination.path, UInt32(RENAME_SWAP))
+                    throw POSIXError(code)
+                }
+                for document in affected { _ = close(document) }
+                expandedPaths = expandedPaths.filter { !isAtOrBelow($0, destination.path) }
+                children = children.filter { !isAtOrBelow($0.key, destination.path) }
+            } else {
+                guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+            remapMovedItem(from: source, to: destination)
+            moved.append(destination)
+        }
+        return moved
     }
     enum ImportMethod { case drop, paste }
 

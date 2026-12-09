@@ -5,6 +5,11 @@ struct FileTreeInteraction: NSViewRepresentable {
     var onClick: ((NSEvent) -> Void)? = nil
     var onDrop: ([URL]) -> Void
     var onPaste: (([URL]) -> Void)? = nil
+    var rootURL: URL? = nil
+    var onDrag: (() -> [URL])? = nil
+    var validateDrop: (([URL], NSDragOperation) -> Bool)? = nil
+    var onInternalDrop: (([URL], NSDragOperation) -> Void)? = nil
+    var onHover: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> InteractionView { InteractionView() }
 
@@ -12,18 +17,32 @@ struct FileTreeInteraction: NSViewRepresentable {
         view.onClick = onClick
         view.onDrop = onDrop
         view.onPaste = onPaste
+        view.rootURL = rootURL
+        view.onDrag = onDrag
+        view.validateDrop = validateDrop
+        view.onInternalDrop = onInternalDrop
+        view.onHover = onHover
     }
 
-    final class InteractionView: NSView, NSUserInterfaceValidations {
+    final class InteractionView: NSView, NSUserInterfaceValidations, NSDraggingSource {
+        static let internalDragType = NSPasteboard.PasteboardType("com.vsux.file-tree-item")
         var onClick: ((NSEvent) -> Void)?
         var onDrop: (([URL]) -> Void)?
         var onPaste: (([URL]) -> Void)?
+        var rootURL: URL?
+        var onDrag: (() -> [URL])?
+        var validateDrop: (([URL], NSDragOperation) -> Bool)?
+        var onInternalDrop: (([URL], NSDragOperation) -> Void)?
+        var onHover: (() -> Void)?
+        private var mouseDownEvent: NSEvent?
+        private var didDrag = false
+        private var hoverTask: Task<Void, Never>?
         private static let readingOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
 
         init() {
             super.init(frame: .zero)
             wantsLayer = true
-            registerForDraggedTypes([.fileURL])
+            registerForDraggedTypes([.fileURL, Self.internalDragType])
         }
 
         @available(*, unavailable)
@@ -50,9 +69,38 @@ struct FileTreeInteraction: NSViewRepresentable {
 
         override var acceptsFirstResponder: Bool { onPaste != nil }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+        override func mouseDown(with event: NSEvent) {
+            window?.makeFirstResponder(self)
+            mouseDownEvent = event
+            didDrag = false
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard !didDrag, let start = mouseDownEvent, let onDrag,
+                  hypot(event.locationInWindow.x - start.locationInWindow.x,
+                        event.locationInWindow.y - start.locationInWindow.y) >= 4 else { return }
+            let urls = onDrag()
+            guard !urls.isEmpty else { return }
+            didDrag = true
+            let point = convert(event.locationInWindow, from: nil)
+            let items = urls.map { url in
+                let writer = NSPasteboardItem()
+                writer.setString(url.absoluteString, forType: .fileURL)
+                writer.setString("1", forType: Self.internalDragType)
+                let item = NSDraggingItem(pasteboardWriter: writer)
+                item.setDraggingFrame(NSRect(x: point.x, y: point.y, width: 24, height: 24),
+                                      contents: NSWorkspace.shared.icon(forFile: url.path))
+                return item
+            }
+            beginDraggingSession(with: items, event: event, source: self)
+        }
         override func mouseUp(with event: NSEvent) {
+            defer { mouseDownEvent = nil; didDrag = false }
+            guard !didDrag else { return }
             if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?(event) }
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication ? [.copy, .move] : .copy
         }
 
         @objc func paste(_ sender: Any?) {
@@ -69,19 +117,63 @@ struct FileTreeInteraction: NSViewRepresentable {
         }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-            guard sender.draggingSourceOperationMask.contains(.copy), Self.canReadFiles(in: sender.draggingPasteboard) else { return [] }
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
+            updateDropFeedback(sender)
+        }
+
+        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { updateDropFeedback(sender) }
+        override func draggingExited(_ sender: NSDraggingInfo?) { clearDropFeedback() }
+        override func draggingEnded(_ sender: NSDraggingInfo) { clearDropFeedback() }
+
+        private func isInternalDrag(_ sender: NSDraggingInfo) -> Bool {
+            guard let source = sender.draggingSource as? InteractionView, let rootURL else { return false }
+            return source.rootURL == rootURL && sender.draggingPasteboard.types?.contains(Self.internalDragType) == true
+        }
+
+        private func operation(for sender: NSDraggingInfo) -> NSDragOperation {
+            let mask = sender.draggingSourceOperationMask
+            if isInternalDrag(sender) {
+                let prefersCopy = NSEvent.modifierFlags.contains(.option) || mask == .copy
+                let operation: NSDragOperation = prefersCopy ? .copy : .move
+                guard mask.contains(operation),
+                      onInternalDrop != nil,
+                      validateDrop?(Self.fileURLs(in: sender.draggingPasteboard), operation) == true else { return [] }
+                return operation
+            }
+            guard onDrop != nil, mask.contains(.copy), Self.canReadFiles(in: sender.draggingPasteboard) else { return [] }
             return .copy
         }
 
-        override func draggingExited(_ sender: NSDraggingInfo?) { layer?.backgroundColor = nil }
-        override func draggingEnded(_ sender: NSDraggingInfo) { layer?.backgroundColor = nil }
+        private func updateDropFeedback(_ sender: NSDraggingInfo) -> NSDragOperation {
+            let operation = operation(for: sender)
+            if operation.isEmpty {
+                clearDropFeedback()
+            } else {
+                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
+                if hoverTask == nil, let onHover {
+                    hoverTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(600))
+                        guard !Task.isCancelled else { return }
+                        onHover()
+                    }
+                }
+            }
+            return operation
+        }
+
+        private func clearDropFeedback() {
+            layer?.backgroundColor = nil
+            hoverTask?.cancel()
+            hoverTask = nil
+        }
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-            layer?.backgroundColor = nil
+            clearDropFeedback()
+            let operation = operation(for: sender)
+            guard !operation.isEmpty else { return false }
             let urls = Self.fileURLs(in: sender.draggingPasteboard)
-            guard sender.draggingSourceOperationMask.contains(.copy), !urls.isEmpty, let onDrop else { return false }
-            onDrop(urls)
+            guard !urls.isEmpty else { return false }
+            if isInternalDrag(sender) { onInternalDrop?(urls, operation) }
+            else { onDrop?(urls) }
             return true
         }
 

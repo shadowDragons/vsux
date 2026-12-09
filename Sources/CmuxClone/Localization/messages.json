@@ -111,6 +111,22 @@
     "zh": "文件将复制到“{0}”。",
     "en": "The items will be copied into “{0}”."
   },
+  "move_file_item": {
+    "zh": "将“{0}”移到“{1}”？",
+    "en": "Move “{0}” to “{1}”?"
+  },
+  "move_file_items": {
+    "zh": "将 {0} 项移到“{1}”？",
+    "en": "Move {0} items to “{1}”?"
+  },
+  "move_file_detail": {
+    "zh": "此操作会移动文件，按住 Option 键可改为复制。",
+    "en": "This moves the items. Hold Option to copy them instead."
+  },
+  "move_file_action": {
+    "zh": "移动",
+    "en": "Move"
+  },
   "replace_imported_item": {
     "zh": "替换“{0}”？",
     "en": "Replace “{0}”?"

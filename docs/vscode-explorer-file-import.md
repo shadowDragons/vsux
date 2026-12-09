@@ -1,4 +1,20 @@
-# VS Code 文件树的外部拖放和粘贴
+# VS Code 文件树拖放和粘贴
+
+## 2026-12-09 补充：树内移动
+
+REA 对照对象为本机 VS Code 1.149.0 发布包 `out/vs/workbench/workbench.desktop.main.js`，commit `fd90a6deb021003d28f232fd2199a70348aa3d28`，文件 SHA-256 为 `484a2c739bde986348931ebd830f96c64ba679e7a31bb326b989a286e6905e25`。REA CLI 解析了下表中的三个字节片段，给列表方法和配置字段加了外层语法。摘要证据为 `ev_58ddff7bea243b1a4b4c5c35d21ea72ec971c6294b1e8b4f11bc95d20acb10a0`，父证据为 `ev_58b6cbdd14eb96d995ab9939365ed714b572e9d491b759c751db10c534395284`，完整本地证据包为 `.build/vscode-explorer-drag-rea-evidence.json`。VS Code 行为来自发布代码的静态分析。
+
+| 原文件字节范围（左闭右开） | 发布代码中的行为 |
+| --- | --- |
+| 1977289–1979321 | 列表在 `onDragStart` 中将允许的操作设为 `copyMove`，并将拖动项传给 Explorer 拖放控制器。 |
+| 10629321–10636710 | 拖到目录时以该目录为目标，并设置悬停展开。拖到文件行时使用其父目录，空白处使用最后一个工作区根目录。自身、后代和原父目录等无效移动目标会被拒绝。树内默认移动，macOS 上按住 Option 复制。移动可确认同名替换，复制逐项按配置处理同名目标。 |
+| 21505426–21505593 | `explorer.enableDragAndDrop` 和 `explorer.confirmDragAndDrop` 默认开启。 |
+
+vsux 的文件树行现在会启动 AppKit 拖动会话。树内拖放默认移动，每次移动都确认。按住 Option 复制，同名时沿用粘贴的增量命名。悬停目录可展开，移动后保留打开的文档和未保存编辑，并同步选中状态与编辑器路径。目标校验会拒绝自身、后代、符号链接和工作区外的路径。移动遇到同名项时另行确认替换，目标文档有未保存编辑时会阻止替换。Finder 拖入走外部复制流程。
+
+AppKit 回归用例使用原生窗口查找落点，再注入拖放数据验证移动及复制落盘。修复前目录无法接收内部拖放，来源文件仍在原位置。模型用例验证了移动后可保存原标签页中的未保存编辑。
+
+## 外部导入与粘贴
 
 调查对象为本机 VS Code 1.145.1（`6bab64e2d12b04d04c0d99c27ff166023efd1dda`）发布包中的 `out/vs/workbench/workbench.desktop.main.js`，SHA-256 为 `f34c3c421f30a0a159f25daec3fea1e0b073a6a514b38a2547cfeec05ba915e6`。
 

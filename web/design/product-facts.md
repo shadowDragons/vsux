@@ -89,3 +89,8 @@ Verified against SSHConnections, SSHCredentials, SSHWorkspaceRuntime, SSHWorkspa
 - Copy Finder files and folders into the workspace by dropping them on the file sidebar or pasting with Command-V.
 - Dropping on a folder copies into it. The file toolbar and empty space copy into the workspace root.
 - Confirm before replacing a same-name item on drop. Paste keeps both items by naming the new copy.
+
+## v1.1.7 release, 2026-12-09
+
+- Drag files and folders within the workspace tree to move them, or hold Option to copy.
+- Hover over a collapsed folder to open it. Open tabs follow moves and retain unsaved edits.

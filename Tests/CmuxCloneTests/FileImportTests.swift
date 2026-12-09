@@ -68,6 +68,33 @@ final class FileImportTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "external")
     }
 
+    @MainActor func testInternalMovePreservesOpenDocumentAndRejectsRecursiveTargets() throws {
+        let base = try fixture()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = base.appendingPathComponent("workspace")
+        let folder = root.appendingPathComponent("folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("note.txt")
+        try Data("before".utf8).write(to: source)
+        let model = FileWorkspaceModel(rootURL: root)
+        model.open(source, preview: false)
+        let document = try XCTUnwrap(model.selectedDocument)
+        model.update(document, text: "edited")
+
+        XCTAssertFalse(model.canDropFiles([folder], into: folder, copy: false))
+        XCTAssertFalse(model.canDropFiles([root], into: folder, copy: false))
+        let moved = try model.moveFiles([source], into: folder)
+        let destination = folder.appendingPathComponent(source.lastPathComponent)
+        XCTAssertEqual(moved, [destination])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(document.url, destination)
+        XCTAssertTrue(document.isDirty)
+        XCTAssertTrue(model.save(document))
+        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "edited")
+        XCTAssertEqual(model.selectedPath, destination.path)
+        XCTAssertTrue(model.rows.contains { $0.id == destination.path })
+    }
+
     @MainActor func testRejectsRecursiveAndOutsideWorkspaceCopiesButContinuesBatch() async throws {
         let base = try fixture()
         defer { try? FileManager.default.removeItem(at: base) }

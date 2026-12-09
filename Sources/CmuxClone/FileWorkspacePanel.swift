@@ -88,9 +88,7 @@ struct FileExplorerView: View {
             Color(nsColor: .controlBackgroundColor).opacity(0.5)
                 .background {
                     // AppKit prefers the nearer row target. The panel receives drops in the gaps.
-                    FileTreeInteraction(onDrop: { urls in
-                        importFiles(urls, into: model.rootURL, method: .drop)
-                    }).accessibilityHidden(true)
+                    interaction(for: nil).accessibilityHidden(true)
                 }
         }
             .onAppear { visible = true; model.refresh(); model.startWatching(); loadFileIndex() }
@@ -201,11 +199,40 @@ struct FileExplorerView: View {
         interaction(for: nil) { _ in model.selectPath(nil) }
     }
 
-    private func interaction(for item: FileTreeItem?, click: @escaping (NSEvent) -> Void) -> some View {
+    private func interaction(for item: FileTreeItem?, click: ((NSEvent) -> Void)? = nil) -> some View {
         FileTreeInteraction(onClick: click, onDrop: { urls in
             importFiles(urls, into: model.importDirectory(for: item), method: .drop)
         }, onPaste: { urls in
             paste(urls, into: model.selectedImportDirectory)
+        }, rootURL: model.rootURL, onDrag: item.map { item in
+            { model.dragSources(for: item) }
+        }, validateDrop: { urls, operation in
+            if let item, item.isSymbolicLink || urls.contains(where: { $0.path == item.id }) { return false }
+            return model.canDropFiles(urls, into: model.importDirectory(for: item), copy: operation == .copy)
+        }, onInternalDrop: { urls, operation in
+            let directory = model.importDirectory(for: item)
+            if operation == .copy {
+                do {
+                    let sources = try model.checkedDragSources(urls, into: directory, copy: true)
+                    importFiles(sources, into: directory, method: .paste)
+                } catch { model.error = error.localizedDescription }
+            } else {
+                let title = urls.count == 1 ? L("将“\(urls[0].lastPathComponent)”移到“\(directory.lastPathComponent)”？") : L("将 \(urls.count) 项移到“\(directory.lastPathComponent)”？")
+                guard confirm(title: title, detail: L("此操作会移动文件，按住 Option 键可改为复制。"), action: L("移动")) else { return }
+                defer {
+                    filteredFiles.removeAll { !model.fileManager.fileExists(atPath: $0.url.path) }
+                    loadFileIndex()
+                }
+                do {
+                    try model.moveFiles(urls, into: directory) { destination in
+                        confirm(title: L("替换“\(destination.lastPathComponent)”？"),
+                                detail: L("现有文件或文件夹及其内容将被替换。"), action: L("替换"))
+                    }
+                } catch { model.error = error.localizedDescription }
+            }
+        }, onHover: {
+            guard let item, item.isDirectory, !item.isSymbolicLink, !model.expandedPaths.contains(item.id) else { return }
+            model.toggle(item)
         }).accessibilityHidden(true)
     }
 
