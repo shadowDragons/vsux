@@ -1,5 +1,5 @@
 export const repository = 'https://github.com/shadowDragons/vsux';
-export const releaseVersion = '1.1.7';
+export const releaseVersion = '1.1.8';
 export const latestRelease = `${repository}/releases/latest`;
 
 export const copy = {

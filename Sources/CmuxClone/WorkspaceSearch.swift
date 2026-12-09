@@ -85,6 +85,7 @@ enum WorkspaceSearchEngine {
             if excludes.matches(path) { continue }
             let url = root.appendingPathComponent(path).standardizedFileURL
             guard url.path.hasPrefix(root.path + "/"), url.resolvingSymlinksInPath() == url else { continue }
+            if let media = FileMediaKind(url: url), media != .svg { output.skipped += 1; continue }
             let source: String
             if let buffer = buffers[path] {
                 guard buffer.utf8.count <= maxFileBytes else { output.skipped += 1; continue }
@@ -243,7 +244,7 @@ final class WorkspaceSearchModel: ObservableObject {
                 if !immediate { try await Task.sleep(for: .milliseconds(300)) }
                 guard let self, let files = self.files, !Task.isCancelled else { return }
                 let root = files.rootURL
-                let buffers = Dictionary(uniqueKeysWithValues: files.documents.map { (files.relativePath($0.url), $0.text) })
+                let buffers = Dictionary(uniqueKeysWithValues: files.documents.filter(\.isEditable).map { (files.relativePath($0.url), $0.text) })
                 let worker = Task.detached(priority: .userInitiated) {
                     try WorkspaceSearchEngine.search(root: root, query: query, buffers: buffers, cancelled: { Task.isCancelled })
                 }
@@ -262,6 +263,8 @@ final class WorkspaceSearchModel: ObservableObject {
         guard let files else { return false }
         files.open(file.url, preview: !keep)
         guard let document = files.selectedDocument, document.url == file.url else { return false }
+        if document.mediaKind == .svg, !files.setSVGSource(document, show: true) { return false }
+        guard document.isEditable else { return false }
         guard document.text == file.source else { schedule(immediate: true); error = L("文件内容已变化，请刷新搜索结果。"); return false }
         document.searchSelection = EditorSelectionRequest(range: match.range)
         selectedMatchID = file.id + ":" + String(match.id)
@@ -277,7 +280,7 @@ final class WorkspaceSearchModel: ObservableObject {
             var edits: [(WorkspaceSearchFile, String)] = []
             for file in targets {
                 let current: String
-                if let document = files.documents.first(where: { $0.url == file.url }) { current = document.text }
+                if let document = files.documents.first(where: { $0.url == file.url && $0.isEditable }) { current = document.text }
                 else {
                     guard file.url.resolvingSymlinksInPath() == file.url, file.url.path.hasPrefix(files.rootURL.path + "/") else { throw LocalFileError.symbolicLink }
                     current = try String(contentsOf: file.url, encoding: .utf8)
@@ -289,7 +292,9 @@ final class WorkspaceSearchModel: ObservableObject {
             // Load all destinations before changing any buffer. An unreadable file aborts the batch.
             for (file, _) in edits {
                 files.open(file.url, preview: false)
-                guard files.selectedDocument?.url == file.url, files.selectedDocument?.text == file.source else { throw LocalFileError.changedOnDisk }
+                guard let document = files.selectedDocument, document.url == file.url else { throw LocalFileError.changedOnDisk }
+                if document.mediaKind == .svg, !files.setSVGSource(document, show: true) { throw LocalFileError.changedOnDisk }
+                guard document.isEditable, document.text == file.source else { throw LocalFileError.changedOnDisk }
             }
             replacementUndo = []
             for (file, text) in edits {

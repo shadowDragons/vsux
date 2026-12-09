@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @discardableResult
     func beginFileFind(in model: WindowModel) -> Bool {
         guard model.tools.content == .editor, let workspace = model.workspace,
-              let document = model.tools.files(workspace).selectedDocument else { return false }
+              let document = model.tools.files(workspace).selectedDocument, document.canFind else { return false }
         document.findRequest = UUID(); return true
     }
     func beginFind(in model: WindowModel) {
@@ -208,7 +208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return model.tools.files(workspace).selectedDocument
     }
     @objc func toggleWordWrap(_ sender: Any?) {
-        selectedFileDocument(in: current)?.wordWrap.toggle()
+        guard let document = selectedFileDocument(in: current), document.isEditable else { return }
+        document.wordWrap.toggle()
     }
     @objc func toggleMarkdownPreview(_ sender: Any?) {
         guard let model = current, model.tools.content == .editor, let workspace = model.workspace,
@@ -221,14 +222,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if menuItem.action == #selector(findFile(_:)) {
             guard let model = current, model.tools.content == .editor, let workspace = model.workspace else { return false }
-            return model.tools.files(workspace).selectedDocument != nil
+            return model.tools.files(workspace).selectedDocument?.canFind == true
         }
         if menuItem.action == #selector(saveFile(_:)) {
             guard let model = current, model.tools.content == .editor, let workspace = model.workspace else { return false }
-            return model.tools.files(workspace).selectedDocument != nil
+            return model.tools.files(workspace).selectedDocument?.isEditable == true
         }
         if menuItem.action == #selector(toggleWordWrap(_:)) {
-            guard let document = selectedFileDocument(in: current) else { return false }
+            guard let document = selectedFileDocument(in: current), document.isEditable else { return false }
             menuItem.state = document.wordWrap ? .on : .off
         }
         if menuItem.action == #selector(toggleMarkdownPreview(_:)) {
@@ -251,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let pane = model.selectedTab?.focusedPane { model.closeLocalTab(model.activeTerminalID(pane), pane: pane) }
         case .saveFile:
             guard model.tools.content == .editor, let workspace = model.workspace,
-                  model.tools.files(workspace).selectedDocument != nil else { return false }
+                  model.tools.files(workspace).selectedDocument?.isEditable == true else { return false }
             model.tools.files(workspace).saveSelected()
         case .find: beginFind(in: model)
         case .findFile: return beginFileFind(in: model)
@@ -263,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .splitBelow: model.split(.vertical)
         case .equalize: model.equalize()
         case .wordWrap:
-            guard let document = selectedFileDocument(in: model) else { return false }
+            guard let document = selectedFileDocument(in: model), document.isEditable else { return false }
             document.wordWrap.toggle()
         case .markdownPreview:
             guard model.tools.content == .editor, let workspace = model.workspace,

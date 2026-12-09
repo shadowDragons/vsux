@@ -7,6 +7,7 @@ struct FileWorkspaceSession: Codable, Equatable {
         var isPreview: Bool
         var markdownPreview: Bool
         var markdownPreviewOnly: Bool? = nil
+        var svgSource: Bool? = nil
     }
 
     var documents: [Document]
@@ -33,7 +34,8 @@ extension FileWorkspaceModel {
     var sessionSnapshot: FileWorkspaceSession {
         let saved = documents.map {
             FileWorkspaceSession.Document(path: relativePath($0.url), isPreview: $0.isPreview,
-                                          markdownPreview: $0.markdownPreview, markdownPreviewOnly: $0.markdownPreviewOnly)
+                                          markdownPreview: $0.markdownPreview, markdownPreviewOnly: $0.markdownPreviewOnly,
+                                          svgSource: $0.showsSVGSource ? true : nil)
         }
         return FileWorkspaceSession(documents: saved,
                                     selectedPath: selectedDocument.map { relativePath($0.url) } ?? saved.last?.path)
@@ -53,6 +55,7 @@ extension FileWorkspaceModel {
             } else { failures.append(saved.path) }
         }
         for (saved, document) in restored {
+            if saved.svgSource == true, document.mediaKind == .svg { setSVGSource(document, show: true) }
             document.isPreview = saved.isPreview
             document.markdownPreview = saved.markdownPreview && document.language == .markdown
             document.markdownPreviewOnly = (saved.markdownPreviewOnly ?? false) && document.language == .markdown

@@ -2590,5 +2590,93 @@
   "updates_unconfigured_detail": {
     "zh": "请安装配置了更新签名的正式版本；从源码构建的版本可重新构建升级。",
     "en": "Install an official release configured for signed updates. Source builds can be upgraded by rebuilding."
+  },
+  "media_file_too_large": {
+    "zh": "预览文件超过 64 MB。",
+    "en": "The preview file exceeds 64 MB."
+  },
+  "svg_preview": {
+    "zh": "显示图片预览",
+    "en": "Show Image Preview"
+  },
+  "svg_source": {
+    "zh": "打开 SVG 源码",
+    "en": "Open SVG Source"
+  },
+  "media_zoom_out": {
+    "zh": "缩小",
+    "en": "Zoom Out"
+  },
+  "media_zoom_in": {
+    "zh": "放大",
+    "en": "Zoom In"
+  },
+  "image_fit": {
+    "zh": "适合窗口",
+    "en": "Fit to Window"
+  },
+  "image_copy": {
+    "zh": "复制图片",
+    "en": "Copy Image"
+  },
+  "image_invalid": {
+    "zh": "无法显示此图片。",
+    "en": "This image could not be displayed."
+  },
+  "pdf_locked": {
+    "zh": "此 PDF 受密码保护。",
+    "en": "This PDF is password protected."
+  },
+  "pdf_unlock": {
+    "zh": "解锁",
+    "en": "Unlock"
+  },
+  "pdf_incorrect_password": {
+    "zh": "密码不正确。",
+    "en": "Incorrect password."
+  },
+  "pdf_invalid": {
+    "zh": "无法显示此 PDF。",
+    "en": "This PDF could not be displayed."
+  },
+  "pdf_previous_page": {
+    "zh": "上一页",
+    "en": "Previous Page"
+  },
+  "pdf_page_number": {
+    "zh": "页码",
+    "en": "Page Number"
+  },
+  "pdf_next_page": {
+    "zh": "下一页",
+    "en": "Next Page"
+  },
+  "pdf_fit_width": {
+    "zh": "适合页宽",
+    "en": "Fit Width"
+  },
+  "pdf_fit_page": {
+    "zh": "适合整页",
+    "en": "Fit Page"
+  },
+  "pdf_save_copy": {
+    "zh": "另存副本",
+    "en": "Save a Copy"
+  },
+  "pdf_find": {
+    "zh": "查找 PDF 内容",
+    "en": "Find in PDF"
+  },
+  "pdf_no_matches": {
+    "zh": "无匹配结果",
+    "en": "No Matches"
+  },
+  "pdf_previous_match": {
+    "zh": "上一个匹配项",
+    "en": "Previous Match"
+  },
+  "pdf_next_match": {
+    "zh": "下一个匹配项",
+    "en": "Next Match"
   }
 }

@@ -310,6 +310,7 @@ struct FileExplorerView: View {
         loadFileIndex()
     }
     private func fileIcon(_ url: URL) -> String {
+        if let media = FileMediaKind(url: url) { return media.icon }
         switch CodeLanguage.forFile(url) {
         case .markdown: return "doc.richtext"
         case .json, .yaml: return "curlybraces"
@@ -342,7 +343,7 @@ struct FileEditorArea: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) { ForEach(model.documents) { document in FileDocumentTab(model: model, document: document) } }
                 }
-                IconButton(symbol: "square.and.arrow.down", help: L("保存当前文件（\(shortcuts.binding(for: .saveFile).display)）")) { model.saveSelected() }.padding(.horizontal, 7).disabled(model.selectedDocument == nil)
+                IconButton(symbol: "square.and.arrow.down", help: L("保存当前文件（\(shortcuts.binding(for: .saveFile).display)）")) { model.saveSelected() }.padding(.horizontal, 7).disabled(model.selectedDocument?.isEditable != true)
             }.frame(height: 38).background(.bar)
             Divider()
             if let document = model.selectedDocument {
@@ -351,6 +352,14 @@ struct FileEditorArea: View {
                     Text(model.relativePath(document.url)).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     if document.isDirty { Text(L("未保存")).foregroundStyle(.secondary) }
+                    if document.mediaKind == .svg {
+                        Button {
+                            model.setSVGSource(document, show: !document.showsSVGSource)
+                        } label: {
+                            Label(document.showsSVGSource ? L("显示图片预览") : L("打开 SVG 源码"),
+                                  systemImage: document.showsSVGSource ? "photo" : "chevron.left.forwardslash.chevron.right")
+                        }.buttonStyle(.plain).pointingHandCursor()
+                    }
                     if document.language == .markdown {
                         if document.markdownPreview {
                             MarkdownPreviewControls(document: document).padding(.trailing, 8)
@@ -363,34 +372,15 @@ struct FileEditorArea: View {
                     }
                 }.font(.system(size: 11)).padding(.horizontal, 13).frame(height: 28)
                 Divider()
-                if document.externalChange {
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                        Text(L("磁盘文件已更改，当前编辑内容已保留。"))
-                        Spacer()
-                        Button(L("重新载入")) {
-                            if !document.isDirty || confirm(title: L("放弃未保存的编辑？"), detail: L("将使用磁盘上的文件内容。"), action: L("重新载入")) { model.reload(document) }
-                        }.pointingHandCursor()
-                        Button(L("覆盖磁盘")) {
-                            if confirm(title: L("覆盖磁盘文件？"), detail: L("其他程序保存的更改将被当前内容替换。"), action: L("覆盖")) { _ = model.save(document, overwrite: true) }
-                        }.pointingHandCursor()
-                    }.font(.system(size: 11)).padding(8).background(Color.orange.opacity(0.1))
-                    Divider()
-                }
-                MarkdownEditorPane(model: model, document: document, onSelection: { line = $0; column = $1 }).id(document.id)
-                Divider()
-                HStack(spacing: 15) {
-                    if document.language == .markdown && document.markdownPreview && document.markdownPreviewOnly {
-                        Text(L("仅预览"))
+                if !document.isEditable {
+                    if document.mediaKind == .pdf {
+                        PDFFilePreview(document: document, controller: document.pdfPreview).id(document.id)
                     } else {
-                        Text(L("行 \(line)，列 \(column)"))
+                        ImageFilePreview(document: document, controller: document.imagePreview).id(document.id)
                     }
-                    Spacer()
-                    if document.text.utf16.count > 1_000_000 { Text(L("大文件：暂停高亮")) }
-                    Text("UTF-8")
-                    Text(document.text.contains("\r\n") ? "CRLF" : "LF")
-                    Text(document.language.title)
-                }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 24).background(.bar)
+                } else {
+                    textEditor(document)
+                }
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "doc.text").font(.system(size: 38, weight: .ultraLight)).foregroundStyle(.tertiary)
@@ -400,6 +390,39 @@ struct FileEditorArea: View {
             }
             FileErrorBanner(model: model)
         }.background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func textEditor(_ document: LocalFileDocument) -> some View {
+        VStack(spacing: 0) {
+            if document.externalChange {
+                HStack {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text(L("磁盘文件已更改，当前编辑内容已保留。"))
+                    Spacer()
+                    Button(L("重新载入")) {
+                        if !document.isDirty || confirm(title: L("放弃未保存的编辑？"), detail: L("将使用磁盘上的文件内容。"), action: L("重新载入")) { model.reload(document) }
+                    }.pointingHandCursor()
+                    Button(L("覆盖磁盘")) {
+                        if confirm(title: L("覆盖磁盘文件？"), detail: L("其他程序保存的更改将被当前内容替换。"), action: L("覆盖")) { _ = model.save(document, overwrite: true) }
+                    }.pointingHandCursor()
+                }.font(.system(size: 11)).padding(8).background(Color.orange.opacity(0.1))
+                Divider()
+            }
+            MarkdownEditorPane(model: model, document: document, onSelection: { line = $0; column = $1 }).id(document.id)
+            Divider()
+            HStack(spacing: 15) {
+                if document.language == .markdown && document.markdownPreview && document.markdownPreviewOnly {
+                    Text(L("仅预览"))
+                } else {
+                    Text(L("行 \(line)，列 \(column)"))
+                }
+                Spacer()
+                if document.text.utf16.count > 1_000_000 { Text(L("大文件：暂停高亮")) }
+                Text("UTF-8")
+                Text(document.text.contains("\r\n") ? "CRLF" : "LF")
+                Text(document.language.title)
+            }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 24).background(.bar)
+        }
     }
 }
 
@@ -412,7 +435,7 @@ private struct FileDocumentTab: View {
         HStack(spacing: 0) {
             Button { model.selectedDocumentID = document.id } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "doc.text").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Image(systemName: document.mediaKind?.icon ?? "doc.text").font(.system(size: 11)).foregroundStyle(.secondary)
                     Text(document.url.lastPathComponent).font(.system(size: 12)).italic(document.isPreview).lineLimit(1)
                 }.padding(.leading, 12).padding(.trailing, 7).frame(height: 38).contentShape(Rectangle())
             }.buttonStyle(.plain).pointingHandCursor()

@@ -18,17 +18,48 @@ struct FileTreeRow: Identifiable {
 
 enum LocalFileError: LocalizedError {
     case invalidName, outsideRoot, symbolicLink, tooLarge, binary, unsaved, changedOnDisk, recursiveCopy
+    case mediaTooLarge
     var errorDescription: String? {
         switch self {
         case .invalidName: return L("名称不能为空，且不能包含 /、换行或使用 .、..。")
         case .outsideRoot: return L("此操作仅允许在当前工作区目录内进行。")
         case .symbolicLink: return L("为避免修改链接目标，请在 Finder 中打开此符号链接。")
         case .tooLarge: return L("文件超过 4 MB，请使用外部编辑器打开。")
+        case .mediaTooLarge: return L("预览文件超过 64 MB。")
         case .binary: return L("此文件不是 UTF-8 文本，无法在代码编辑器中打开。")
         case .unsaved: return L("文件有未保存的更改，请先保存或关闭该文件。")
         case .changedOnDisk: return L("文件已被其他程序修改。请重新载入，或明确选择覆盖磁盘文件。")
         case .recursiveCopy: return L("无法将文件夹复制到自身或其子文件夹中。")
         }
+    }
+}
+
+enum FileMediaKind: Equatable {
+    case image, svg, pdf
+
+    init?(url: URL) {
+        switch url.pathExtension.lowercased() {
+        case "jpg", "jpe", "jpeg", "png", "bmp", "gif", "ico", "webp", "avif": self = .image
+        case "svg": self = .svg
+        case "pdf": self = .pdf
+        default: return nil
+        }
+    }
+
+    var icon: String { self == .pdf ? "doc.richtext" : "photo" }
+}
+
+struct MediaFileStamp: Equatable {
+    let inode: NSNumber?
+    let device: NSNumber?
+    let size: NSNumber?
+    let modified: Date?
+
+    init(_ attributes: [FileAttributeKey: Any]) {
+        inode = attributes[.systemFileNumber] as? NSNumber
+        device = attributes[.systemNumber] as? NSNumber
+        size = attributes[.size] as? NSNumber
+        modified = attributes[.modificationDate] as? Date
     }
 }
 
@@ -54,12 +85,22 @@ final class LocalFileDocument: ObservableObject, Identifiable {
     var handledSearchSelectionID: UUID?
     var markdownReadingLine: Double = 1
     var diskData: Data
+    @Published fileprivate(set) var mediaKind: FileMediaKind?
+    @Published fileprivate(set) var showsSVGSource = false
+    @Published fileprivate(set) var mediaRevision = 0
+    @Published fileprivate(set) var mediaError: String?
+    fileprivate var mediaStamp: MediaFileStamp?
+    lazy var imagePreview = ImagePreviewController()
+    lazy var pdfPreview = PDFPreviewController()
     var onSessionChange: (() -> Void)?
-    var isDirty: Bool { text != savedText }
+    var isEditable: Bool { mediaKind == nil || showsSVGSource }
+    var canFind: Bool { isEditable || mediaKind == .pdf }
+    var isDirty: Bool { isEditable && text != savedText }
     var language: CodeLanguage { CodeLanguage.forFile(url, firstLine: String(text.prefix(512).prefix(while: { !$0.isNewline }))) }
 
-    init(url: URL, text: String, data: Data, isPreview: Bool) {
+    init(url: URL, text: String, data: Data, isPreview: Bool, mediaKind: FileMediaKind? = nil) {
         self.url = url; self.text = text; savedText = text; diskData = data; self.isPreview = isPreview
+        self.mediaKind = mediaKind
     }
 }
 
@@ -162,12 +203,12 @@ final class FileWorkspaceModel: ObservableObject {
                 if !preview { current.isPreview = false }
                 selectedDocumentID = current.id; return
             }
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
-            guard values.isSymbolicLink != true else { throw LocalFileError.symbolicLink }
-            guard (values.fileSize ?? 0) <= 4 * 1024 * 1024 else { throw LocalFileError.tooLarge }
-            let data = try Data(contentsOf: url)
-            guard !data.contains(0), let text = String(data: data, encoding: .utf8) else { throw LocalFileError.binary }
-            let document = LocalFileDocument(url: url, text: text, data: data, isPreview: preview)
+            let kind = FileMediaKind(url: url)
+            let attributes = try regularFileAttributes(at: url)
+            let data = try readFile(at: url, attributes: attributes, asMedia: kind != nil)
+            let text = try kind == nil ? sourceText(data) : ""
+            let document = LocalFileDocument(url: url, text: text, data: data, isPreview: preview, mediaKind: kind)
+            if kind != nil { document.mediaStamp = MediaFileStamp(attributes) }
             document.onSessionChange = { [weak self] in self?.onSessionChange?() }
             if let previous = documents.first(where: { $0.isPreview && !$0.isDirty }) {
                 documentObservers[previous.id] = nil; documents.removeAll { $0.id == previous.id }
@@ -175,36 +216,128 @@ final class FileWorkspaceModel: ObservableObject {
             documents.append(document); selectedDocumentID = document.id
             documentObservers[document.id] = document.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         } catch LocalFileError.tooLarge where skipUnsupported {
+        } catch LocalFileError.mediaTooLarge where skipUnsupported {
         } catch LocalFileError.binary where skipUnsupported {
         } catch { self.error = L("打开失败：\(error.localizedDescription)") }
     }
     func update(_ document: LocalFileDocument, text: String) {
+        guard document.isEditable else { return }
         document.text = text
         if document.isDirty { document.isPreview = false }
     }
     func saveSelected() { guard let document = selectedDocument else { return }; save(document) }
     @discardableResult
     func save(_ document: LocalFileDocument, overwrite: Bool = false) -> Bool {
+        guard document.isEditable else { return false }
         do {
-            _ = try checked(document.url)
-            let disk = try Data(contentsOf: document.url)
+            let url = try checked(document.url)
+            _ = try regularFileAttributes(at: url)
+            let disk = try Data(contentsOf: url)
             guard overwrite || disk == document.diskData else { document.externalChange = true; throw LocalFileError.changedOnDisk }
             let data = Data(document.text.utf8)
             try data.write(to: document.url, options: .atomic)
             document.savedText = document.text; document.diskData = data; document.externalChange = false; document.isPreview = false
+            if document.mediaKind != nil {
+                document.mediaStamp = try? MediaFileStamp(regularFileAttributes(at: url))
+                document.mediaRevision += 1
+            }
+            reconcileFileKind(document)
             return true
         } catch { self.error = L("保存失败：\(error.localizedDescription)"); return false }
     }
     func reload(_ document: LocalFileDocument) {
         do {
-            let data = try Data(contentsOf: try checked(document.url))
-            guard data.count <= 4 * 1024 * 1024, !data.contains(0), let text = String(data: data, encoding: .utf8) else { throw LocalFileError.binary }
+            if document.mediaKind != nil && !document.showsSVGSource {
+                try refreshMedia(document, force: true)
+                return
+            }
+            let url = try checked(document.url)
+            let attributes = try regularFileAttributes(at: url)
+            let data = try readFile(at: url, attributes: attributes, asMedia: document.mediaKind != nil)
+            let text = try sourceText(data)
             document.text = text; document.savedText = text; document.diskData = data; document.externalChange = false
+            if document.mediaKind != nil {
+                document.mediaStamp = MediaFileStamp(attributes)
+                document.mediaRevision += 1
+            }
+            reconcileFileKind(document)
         } catch { self.error = L("重新载入失败：\(error.localizedDescription)") }
     }
     func checkExternalChange(_ document: LocalFileDocument) {
-        guard let data = try? Data(contentsOf: document.url), data != document.diskData else { return }
+        if document.mediaKind != nil && !document.showsSVGSource {
+            do { try refreshMedia(document) }
+            catch {
+                document.mediaStamp = nil
+                let message = error.localizedDescription
+                if document.mediaError != message { document.mediaError = message }
+            }
+            return
+        }
+        guard let url = try? checked(document.url), (try? regularFileAttributes(at: url)) != nil,
+              let data = try? Data(contentsOf: url),
+              data != document.diskData else { return }
         if !document.isDirty { reload(document) } else { document.externalChange = true }
+    }
+    @discardableResult
+    func setSVGSource(_ document: LocalFileDocument, show: Bool) -> Bool {
+        guard document.mediaKind == .svg else { return false }
+        guard document.showsSVGSource != show else { return true }
+        do {
+            if show {
+                try refreshMedia(document)
+                document.text = try sourceText(document.diskData)
+                document.savedText = document.text
+            } else {
+                guard !document.isDirty else { throw LocalFileError.unsaved }
+                try refreshMedia(document)
+            }
+            document.showsSVGSource = show
+            document.externalChange = false
+            document.onSessionChange?()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    private func refreshMedia(_ document: LocalFileDocument, force: Bool = false) throws {
+        let url = try checked(document.url)
+        let attributes = try regularFileAttributes(at: url)
+        let stamp = MediaFileStamp(attributes)
+        guard force || stamp != document.mediaStamp else { return }
+        let data = try readFile(at: url, attributes: attributes, asMedia: true)
+        document.mediaStamp = stamp
+        if data != document.diskData {
+            document.diskData = data
+            document.mediaRevision += 1
+        }
+        document.mediaError = nil
+    }
+
+    private func regularFileAttributes(at url: URL) throws -> [FileAttributeKey: Any] {
+        let attributes = try fileManager.attributesOfItem(atPath: url.path)
+        let type = attributes[.type] as? FileAttributeType
+        guard type != .typeSymbolicLink else { throw LocalFileError.symbolicLink }
+        guard type == .typeRegular else { throw LocalFileError.binary }
+        return attributes
+    }
+
+    private func readFile(at url: URL, attributes: [FileAttributeKey: Any], asMedia: Bool) throws -> Data {
+        let limit = (asMedia ? 64 : 4) * 1024 * 1024
+        let tooLarge: LocalFileError = asMedia ? .mediaTooLarge : .tooLarge
+        guard ((attributes[.size] as? NSNumber)?.uint64Value ?? 0) <= UInt64(limit) else { throw tooLarge }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { throw tooLarge }
+        return data
+    }
+
+    private func sourceText(_ data: Data) throws -> String {
+        guard data.count <= 4 * 1024 * 1024 else { throw LocalFileError.tooLarge }
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else { throw LocalFileError.binary }
+        return text
     }
     func close(_ document: LocalFileDocument, discard: Bool = false) -> Bool {
         guard discard || !document.isDirty else { return false }
@@ -249,11 +382,30 @@ final class FileWorkspaceModel: ObservableObject {
         for document in documents where document.url.path == source.path || document.url.path.hasPrefix(source.path + "/") {
             let suffix = String(document.url.path.dropFirst(source.path.count))
             document.url = URL(fileURLWithPath: destination.path + suffix)
+            if !document.isDirty { reconcileFileKind(document) }
         }
         expandedPaths = Set(expandedPaths.map { $0 == source.path || $0.hasPrefix(source.path + "/") ? destination.path + $0.dropFirst(source.path.count) : $0 })
         children = children.filter { $0.key != source.path && !$0.key.hasPrefix(source.path + "/") }
         selectionAnchor = selectionAnchor.map { isAtOrBelow($0, source.path) ? destination.path + $0.dropFirst(source.path.count) : $0 }
         selectedPaths = Set(selectedPaths.map { isAtOrBelow($0, source.path) ? destination.path + $0.dropFirst(source.path.count) : $0 })
+    }
+
+    private func reconcileFileKind(_ document: LocalFileDocument) {
+        let kind = FileMediaKind(url: document.url)
+        guard kind != document.mediaKind else { return }
+        guard let text = try? (kind == nil ? sourceText(document.diskData) : "") else {
+            _ = close(document)
+            return
+        }
+        document.text = text
+        document.savedText = text
+        document.mediaKind = kind
+        document.showsSVGSource = false
+        document.mediaStamp = nil
+        document.mediaError = nil
+        document.mediaRevision += 1
+        if kind != nil { checkExternalChange(document) }
+        document.onSessionChange?()
     }
 
     func dragSources(for item: FileTreeItem) -> [URL] {

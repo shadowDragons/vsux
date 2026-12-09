@@ -94,3 +94,9 @@ Verified against SSHConnections, SSHCredentials, SSHWorkspaceRuntime, SSHWorkspa
 
 - Drag files and folders within the workspace tree to move them, or hold Option to copy.
 - Hover over a collapsed folder to open it. Open tabs follow moves and retain unsaved edits.
+
+## v1.1.8 release, 2026-12-09
+
+- The workspace file editor opens images and PDFs in tabs. Images support fit, zoom, copy and file dimensions. SVG can switch to source editing.
+- PDF tabs support page and outline navigation, zoom, text search and password-protected documents. Preview files reload after on-disk changes.
+- Sources: `docs/vscode-media-preview.md` and `Tests/CmuxCloneTests/MediaPreviewTests.swift`.
