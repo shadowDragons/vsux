@@ -63,7 +63,7 @@ struct SyntaxEditor: NSViewRepresentable {
                 let location = min(position.selection.location, length)
                 text.setSelectedRange(NSRange(location: location, length: min(position.selection.length, length - location)))
                 text.layoutManager?.ensureLayout(for: text.textContainer!)
-                let x = coordinator.parent.document.wordWrap ? 0 : position.origin.x
+                let x = coordinator.parent.document.wordWrap ? -scroll.contentView.contentInsets.left : position.origin.x
                 scroll.contentView.scroll(to: NSPoint(x: x, y: position.origin.y))
                 scroll.reflectScrolledClipView(scroll.contentView)
                 coordinator.updateSelection()

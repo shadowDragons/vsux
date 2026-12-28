@@ -13,11 +13,14 @@ final class CodeEditorScrollView: NSScrollView {
         text.isHorizontallyResizable = !enabled
         let unlimited = CGFloat.greatestFiniteMagnitude
         if enabled {
-            text.setFrameSize(NSSize(width: contentSize.width, height: text.frame.height))
-            container.containerSize = NSSize(width: max(0, contentSize.width - 2 * text.textContainerInset.width),
+            // AppKit includes the line ruler in the clip view’s insets.
+            let insets = contentView.contentInsets
+            let width = max(0, contentSize.width - insets.left - insets.right)
+            text.setFrameSize(NSSize(width: width, height: text.frame.height))
+            container.containerSize = NSSize(width: max(0, width - 2 * text.textContainerInset.width),
                                              height: unlimited)
             container.widthTracksTextView = true
-            contentView.scroll(to: NSPoint(x: 0, y: contentView.bounds.minY))
+            contentView.scroll(to: NSPoint(x: -insets.left, y: contentView.bounds.minY))
             reflectScrolledClipView(contentView)
         } else {
             container.widthTracksTextView = false

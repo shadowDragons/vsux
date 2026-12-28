@@ -66,7 +66,7 @@ final class EditorWordWrapTests: XCTestCase {
         document.wordWrap = true
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertGreaterThan(fragmentCount(), 2)
-        XCTAssertEqual(scroll.contentView.bounds.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(scroll.convert(NSPoint.zero, from: editor).x, ruler.frame.maxX, accuracy: 0.5)
         XCTAssertEqual(editor.string, source)
         XCTAssertEqual(editor.selectedRange(), selection)
         XCTAssertTrue(changes.isEmpty)

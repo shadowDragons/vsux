@@ -277,7 +277,13 @@ final class MarkdownTests: XCTestCase {
             try await Task.sleep(nanoseconds: 100_000_000)
             XCTAssertEqual(editor.selectedRange(), selection)
             XCTAssertEqual(editor.enclosingScrollView?.hasHorizontalScroller, !wordWrap)
-            XCTAssertEqual(editor.enclosingScrollView?.contentView.bounds.origin.x ?? 0, origin.x, accuracy: 1)
+            let restored = try XCTUnwrap(editor.enclosingScrollView)
+            if wordWrap {
+                let ruler = try XCTUnwrap(restored.verticalRulerView)
+                XCTAssertEqual(restored.convert(NSPoint.zero, from: editor).x, ruler.frame.maxX, accuracy: 1)
+            } else {
+                XCTAssertEqual(restored.contentView.bounds.minX, origin.x, accuracy: 1)
+            }
             XCTAssertEqual(editor.enclosingScrollView?.contentView.bounds.origin.y ?? 0, origin.y, accuracy: 1)
         }
         host.rootView = AnyView(Text("Terminal"))

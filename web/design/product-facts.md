@@ -100,3 +100,7 @@ Verified against SSHConnections, SSHCredentials, SSHWorkspaceRuntime, SSHWorkspa
 - The workspace file editor opens images and PDFs in tabs. Images support fit, zoom, copy and file dimensions. SVG can switch to source editing.
 - PDF tabs support page and outline navigation, zoom, text search and password-protected documents. Preview files reload after on-disk changes.
 - Sources: `docs/vscode-media-preview.md` and `Tests/CmuxCloneTests/MediaPreviewTests.swift`.
+
+## v1.1.9 release, 2026-12-28
+
+- Wrapped text stays clear of the line numbers when switching tabs or re-enabling word wrap.
