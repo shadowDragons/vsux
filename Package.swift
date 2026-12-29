@@ -12,7 +12,7 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CGhostty", path: "Sources/CGhostty"),
-        .executableTarget(name: "CmuxClone", dependencies: ["CGhostty", .product(name: "Markdown", package: "swift-markdown"), .product(name: "Sparkle", package: "Sparkle")], resources: [.copy("Highlighting"), .copy("Localization")], linkerSettings: [
+        .executableTarget(name: "CmuxClone", dependencies: ["CGhostty", .product(name: "Markdown", package: "swift-markdown"), .product(name: "Sparkle", package: "Sparkle")], resources: [.copy("Highlighting"), .copy("Mermaid"), .copy("Localization")], linkerSettings: [
             .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
             .unsafeFlags([root + "/Vendor/GhosttyKit.xcframework/macos-arm64_x86_64/ghostty-internal.a"]),
             .linkedLibrary("c++"),

@@ -175,6 +175,60 @@ final class MarkdownTests: XCTestCase {
         }
     }
 
+    @MainActor func testMermaidPreviewAndLiveSyntaxRecovery() async throws {
+        _ = NSApplication.shared
+        func content(_ suffix: String) -> MarkdownPreview {
+            MarkdownPreview(source: """
+            ```mermaid
+            flowchart TD
+                A[饿了么] --> B[风神]
+                A --> C[轩辕]
+                B --> D[配送明细]
+                C --> E[运营大盘]
+                D --> F[白泽数据中心]
+                E --> F
+                F --> G[数据统计、分析]
+                G --> H[钉钉自动播报\(suffix)
+            ```
+
+            ```Mermaid
+            sequenceDiagram
+                A->>B: Hello
+            ```
+
+            ```text
+            flowchart TD
+            ```
+            """, documentURL: root.appendingPathComponent("readme.md"), rootURL: root)
+        }
+        let host = NSHostingView(rootView: content(""))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        var web: WKWebView?
+        try await eventually {
+            host.layoutSubtreeIfNeeded()
+            web = self.find(WKWebView.self, in: host)
+            guard let web else { return false }
+            return (try? await self.js(web, "document.querySelectorAll('.diagram').length")) as? Int == 2
+        }
+        let preview = try XCTUnwrap(web)
+        try await eventually {
+            (try? await self.js(preview, "!!document.querySelector('.diagram-error:not([hidden])') && !!document.querySelector('.diagram img')")) as? Bool == true
+        }
+        host.rootView = content("]")
+        try await eventually {
+            (try? await self.js(preview, "document.querySelectorAll('.diagram img').length===2 && [...document.querySelectorAll('.diagram img')].every(i=>i.naturalWidth>0 && i.height>0)")) as? Bool == true
+        }
+        let preserved = try await js(preview, """
+        document.querySelector('.diagram').dataset.line==='1' &&
+        document.querySelector('.diagram pre[hidden] code').textContent.includes('H[钉钉自动播报]') &&
+        !!document.querySelector('pre:not([hidden]) .language-text')
+        """)
+        XCTAssertEqual(preserved as? Bool, true)
+    }
+
     @MainActor func testOutlineNavigationLiveUpdatesAndVisibility() async throws {
         _ = NSApplication.shared
         let source = "# 文档\n\n" + (1...30).map {

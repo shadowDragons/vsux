@@ -175,11 +175,20 @@ struct MarkdownPreview: NSViewRepresentable {
             pushPosition()
         }
         private static let renderQueue = DispatchQueue(label: "local.markdown.render", qos: .userInitiated)
+        private static let mermaidScript = AppResources.bundle
+            .url(forResource: "mermaid.min", withExtension: "js", subdirectory: "Mermaid")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        private var loadedMermaid = false
+
         private func pushContent() {
             guard ready, let html else { return }
             pushFontSize()
             pushOutline()
             web?.evaluateJavaScript("setLanguage(\(Self.json(L("复制"))),\(Self.json(L("已复制"))),\(Self.json(L("Markdown 预览"))),\(Self.json(Localization.language.rawValue)),\(Self.json(L("目录大纲"))),\(Self.json(L("暂无标题，添加 Markdown 标题后会显示在这里。"))))", completionHandler: nil)
+            if !loadedMermaid, html.contains("class=\"code-block diagram\""), let script = Self.mermaidScript {
+                web?.evaluateJavaScript(script, completionHandler: nil)
+                loadedMermaid = true
+            }
             web?.evaluateJavaScript("setContent(\(Self.json(html)))", completionHandler: nil)
             if let anchor = parent.anchor, anchor != lastAnchor {
                 lastAnchor = anchor; web?.evaluateJavaScript("revealAnchor(\(Self.json(anchor)))", completionHandler: nil)
@@ -229,7 +238,7 @@ struct MarkdownPreview: NSViewRepresentable {
 
     static let shell = #"""
     <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src cmux-md:; style-src 'unsafe-inline'; script-src 'nonce-local-markdown'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src cmux-md: blob:; style-src 'unsafe-inline'; script-src 'nonce-local-markdown'; base-uri 'none'; form-action 'none'; connect-src 'none'">
     <style>
     :root{color-scheme:light dark;--fg:#24292f;--bg:#fff;--muted:#57606a;--border:#d0d7de;--code:#f6f8fa;--link:#0969da;--outline-bg:#f6f8fa;--outline-active:#e3eefa;--outline-width:clamp(160px,27vw,224px)}
     @media(prefers-color-scheme:dark){:root{--fg:#d4d4d4;--bg:#1e1e1e;--muted:#999;--border:#454545;--code:#282828;--link:#6cb6ff;--outline-bg:#202020;--outline-active:#283c50}}
@@ -238,6 +247,7 @@ struct MarkdownPreview: NSViewRepresentable {
     p,pre,blockquote,ul,ol,.table-wrap{margin:0 0 16px}li>p{margin-bottom:8px}li+li{margin-top:4px}ul,ol{padding-left:2em}a{color:var(--link);cursor:pointer;text-decoration:none}a:hover{text-decoration:underline}
     code{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:.15em .35em;border-radius:3px}pre{padding:16px;background:var(--code);overflow:auto;border-radius:3px}pre code{padding:0;background:none;white-space:pre}
     .code-block{position:relative}.copy-code{position:absolute;right:8px;top:6px;color:var(--muted);background:var(--code);border:1px solid var(--border);border-radius:3px;font-size:11px;padding:2px 6px;cursor:pointer}.copy-code:hover{color:var(--fg)}
+    .diagram{margin-bottom:16px}.diagram img{display:block;margin:auto;padding-top:32px}.diagram-error{font-size:13px;color:var(--muted);padding:6px 64px 6px 0}
     blockquote{border-left:4px solid var(--border);padding:0 16px;color:var(--muted)}hr{height:1px;border:0;background:var(--border);margin:24px 0}img{max-width:100%;height:auto}.image-placeholder{color:var(--muted)}
     .table-wrap{overflow:auto}table{border-collapse:collapse}th,td{padding:6px 13px;border:1px solid var(--border)}tr:nth-child(2n){background:var(--code)}input[type=checkbox]{vertical-align:middle}li>input+p{display:inline}
     body.has-outline{padding-right:calc(var(--outline-width) + 26px)}
@@ -265,7 +275,44 @@ struct MarkdownPreview: NSViewRepresentable {
     function topLine(){const m=markers();if(!m.length)return 1;let a=m[0];for(const b of m){if(b.y>scrollY+3)break;a=b}return a.line+Math.max(0,Math.min(1,(scrollY-a.y)/Math.max(1,a.h)))*Math.max(0,a.end-a.line)}
     function revealLine(line){desiredLine=line;const m=markers();if(!m.length)return;let a=m[0];for(const b of m){if(b.line>line)break;a=b}let next=m.find(b=>b.line>Math.max(a.line,a.end));let y=a.y;if(line>a.line){y+=line<=a.end?(line-a.line)/Math.max(1,a.end-a.line+1)*a.h:next?(line-a.line)/Math.max(1,next.line-a.line)*(next.y-a.y):a.h}syncUntil=Date.now()+140;window.scrollTo(0,line<=1?0:Math.max(0,y-2))}
     function revealAnchor(id){const e=[...article.querySelectorAll('[id]')].find(e=>e.id===id);if(e){syncUntil=Date.now()+140;desiredLine=+(e.dataset.line||1);e.scrollIntoView();updateOutline();window.webkit.messageHandlers.markdown.postMessage({type:'scroll',line:desiredLine})}}
-    function setContent(html){const line=topLine();article.innerHTML=html;document.querySelectorAll('img').forEach(i=>i.addEventListener('load',()=>revealLine(desiredLine),{once:true}));buildOutline();revealLine(line);updateOutline()}
+    const darkMode=matchMedia('(prefers-color-scheme: dark)');
+    let diagramRevision=0;
+    async function renderDiagrams(){
+        const revision=++diagramRevision;
+        const blocks=article.querySelectorAll('.diagram');
+        if(!blocks.length || !window.mermaid)return;
+        mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:darkMode.matches?'dark':'default'});
+        for(const [index,block] of blocks.entries()){
+            if(revision!==diagramRevision)return;
+            const source=block.querySelector('pre'), error=block.querySelector('.diagram-error');
+            let url;
+            try{
+                const {svg}=await mermaid.render('diagram-'+revision+'-'+index,source.textContent);
+                if(revision!==diagramRevision)return;
+                // Keep SVG markup and styles isolated from the preview and native bridge.
+                const img=new Image();
+                img.alt='Mermaid';
+                img.src=url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
+                await img.decode();
+                if(revision!==diagramRevision)return;
+                block.querySelector('img')?.remove();
+                block.append(img);
+                source.hidden=true;
+                error.hidden=true;
+            }catch(e){
+                if(revision!==diagramRevision)return;
+                source.hidden=false;
+                error.hidden=false;
+                block.querySelector('img')?.remove();
+            }finally{
+                if(url)URL.revokeObjectURL(url);
+            }
+            revealLine(desiredLine);
+            updateOutline();
+        }
+    }
+    darkMode.addEventListener('change',renderDiagrams);
+    function setContent(html){const line=topLine();article.innerHTML=html;document.querySelectorAll('img').forEach(i=>i.addEventListener('load',()=>revealLine(desiredLine),{once:true}));buildOutline();revealLine(line);updateOutline();renderDiagrams()}
     addEventListener('resize',()=>{revealLine(desiredLine);updateOutline()});
     addEventListener('scroll',()=>{clearTimeout(timer);timer=setTimeout(()=>{updateOutline();if(Date.now()>syncUntil){desiredLine=topLine();window.webkit.messageHandlers.markdown.postMessage({type:'scroll',line:desiredLine})}},50)},{passive:true});
     document.addEventListener('click',e=>{const copy=e.target.closest('.copy-code');if(copy){window.webkit.messageHandlers.markdown.postMessage({type:'copy',text:copy.parentElement.querySelector('code').textContent});copy.textContent=uiCopy.copied;setTimeout(()=>copy.textContent=uiCopy.copy,1200);return}const a=e.target.closest('a');if(!a)return;e.preventDefault();const href=a.getAttribute('href');if(href.startsWith('#')){try{revealAnchor(decodeURIComponent(href.slice(1)))}catch{}}else window.webkit.messageHandlers.markdown.postMessage({type:'link',href})});

@@ -57,6 +57,11 @@ struct MarkdownRenderer {
         case let item as ListItem:
             let checkbox = item.checkbox.map { "<input type=\"checkbox\" disabled\($0 == .checked ? " checked" : "")> " } ?? ""
             return "<li\(map)>\(checkbox)\(children(item))</li>"
+        case let code as CodeBlock where code.language?.split(whereSeparator: { $0.isWhitespace }).first?.lowercased() == "mermaid":
+            return """
+            <div class="code-block diagram"\(map)><button class="copy-code" title="\(Self.escape(L("复制代码块")))">\(Self.escape(L("复制")))</button>
+            <div class="diagram-error" hidden>\(Self.escape(L("无法渲染 Mermaid 图表，请检查语法。")))</div><pre><code class="language-mermaid">\(Self.escape(code.code))</code></pre></div>
+            """
         case let code as CodeBlock:
             return "<div class=\"code-block\"><button class=\"copy-code\" title=\"\(Self.escape(L("复制代码块")))\">\(Self.escape(L("复制")))</button><pre\(map)><code class=\"language-\(Self.escape(code.language ?? "text"))\">\(highlight(code.code, language: code.language))</code></pre></div>"
         case let link as Link:

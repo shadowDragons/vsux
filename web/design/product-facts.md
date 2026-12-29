@@ -104,3 +104,7 @@ Verified against SSHConnections, SSHCredentials, SSHWorkspaceRuntime, SSHWorkspa
 ## v1.1.9 release, 2026-12-28
 
 - Wrapped text stays clear of the line numbers when switching tabs or re-enabling word wrap.
+
+## v1.1.10 release, 2026-12-29
+
+Markdown preview renders Mermaid diagrams offline. Invalid diagrams keep the editable source visible and render again after correction.

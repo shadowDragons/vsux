@@ -1907,6 +1907,10 @@
     "zh": "编辑器",
     "en": "Editor"
   },
+  "mermaid_error": {
+    "zh": "无法渲染 Mermaid 图表，请检查语法。",
+    "en": "Could not render Mermaid diagram. Check the syntax."
+  },
   "copy_code_block": {
     "zh": "复制代码块",
     "en": "Copy Code Block"
