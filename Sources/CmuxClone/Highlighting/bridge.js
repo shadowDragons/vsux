@@ -11,6 +11,37 @@ hljs.registerLanguage('vue', function () {
     return grammar;
 });
 
+// Require a complete inline span before entering a style. The stock Markdown
+// grammar keeps unmatched delimiters active through the end of the document.
+hljs.registerLanguage('markdown', function () {
+    const grammar = hljs.getLanguage('markdown').rawDefinition();
+    grammar.unicodeRegex = true;
+    const rule = name => grammar.contains.find(mode => mode.className === name);
+    rule('section').variants[0].begin = /^ {0,3}#{1,6}(?=[ \t]|$)/;
+    const html = grammar.contains.find(mode => mode.subLanguage === 'xml');
+    html.begin = /<\/?[A-Za-z_](?=[^<>\r\n]*>)/;
+    // Nested modes in headings and quotes share these variant arrays.
+    for (const [name, widths] of [['strong', [3, 2]], ['emphasis', [1]]]) {
+        const mode = rule(name);
+        const variants = [];
+        for (const width of widths) {
+            for (const marker of ['_', '*']) {
+                const delimiter = (marker === '_' ? '_' : /\*/.source).repeat(width);
+                // Underscores inside words are literal, including non-ASCII identifiers.
+                const boundary = marker === '_' ? /[\p{L}\p{N}\p{M}_]/u.source : /\*/.source;
+                const begin = String.raw`(?<!${boundary})${delimiter}(?![${marker}\s])`;
+                const end = String.raw`(?<![\s${marker}])${delimiter}(?!${boundary})`;
+                const content = /(?:\\[^\r\n]|[^\\\r\n])+?/.source;
+                variants.push({begin: begin + content + end});
+            }
+        }
+        mode.variants.splice(0, mode.variants.length, ...variants);
+        mode.contains = [];
+    }
+    grammar.contains.unshift({match: /\\[\\*_#]/});
+    return grammar;
+});
+
 function cmuxTokens(source, language, maximumLineLength) {
     if (!hljs.getLanguage(language)) return [];
     // Keep line breaks and exact UTF-16 length. Oversized lines remain plain;

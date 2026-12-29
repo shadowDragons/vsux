@@ -108,3 +108,7 @@ Verified against SSHConnections, SSHCredentials, SSHWorkspaceRuntime, SSHWorkspa
 ## v1.1.10 release, 2026-12-29
 
 Markdown preview renders Mermaid diagrams offline. Invalid diagrams keep the editable source visible and render again after correction.
+
+## v1.1.11 release, 2026-12-29
+
+Markdown highlighting keeps underscores in identifiers and email addresses plain. Unfinished emphasis markers and HTML tags no longer change the color of later lines.

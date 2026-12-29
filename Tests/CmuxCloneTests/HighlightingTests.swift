@@ -92,6 +92,49 @@ final class HighlightingTests: XCTestCase {
         XCTAssertEqual(kind("color", in: vue, language: .vue), .property)
     }
 
+    func testMarkdownIdentifiersAndUnclosedMarkersStayPlain() {
+        let source = """
+        app_id: 123
+        app_secret: example
+        user_name@example.org
+        中文_字段_名称
+        some__value
+        _unfinished
+        *unfinished
+        **unfinished
+        \\_escaped_ and \\*escaped*
+        #tag
+        ####### invalid
+        <unfinished
+
+        # 标题
+        plain body
+        """
+        let tokens = CodeHighlighter.tokens(in: source, language: .markdown)
+        XCTAssertEqual(tokens, [CodeToken(range: (source as NSString).range(of: "# 标题"), kind: .heading)])
+    }
+
+    func testMarkdownValidInlineAndBlockStyles() {
+        let source = """
+           # 标题
+        😀 _斜体_ __粗体__ *italic* **bold** ***both***
+        - item
+        > quote
+        `app_id`
+        ```text
+        # literal
+        ```
+        body
+        """
+        for needle in ["# 标题", "斜体", "粗体", "italic", "bold", "both", "-"] {
+            XCTAssertEqual(kind(needle, in: source, language: .markdown), .heading, needle)
+        }
+        XCTAssertEqual(kind("quote", in: source, language: .markdown), .comment)
+        XCTAssertEqual(kind("app_id", in: source, language: .markdown), .string)
+        XCTAssertEqual(kind("# literal", in: source, language: .markdown), .string)
+        XCTAssertNil(kind("body", in: source, language: .markdown))
+    }
+
     func testAllRegisteredGrammarsLoadAndProduceTokens() {
         let samples: [CodeLanguage: String] = [.swift: "let x = 42", .javascript: "const x = 42", .typescript: "const x: number = 42", .json: "{\"x\":42}", .python: "def hello(): return 42", .shell: "echo \"hello\"", .markdown: "# Heading", .yaml: "key: 42", .html: "<p id=\"x\">Hello</p>", .xml: "<p id=\"x\"/>", .vue: "<script>const n = 42;</script>", .css: "p { color: red; }", .scss: "$x: 42px;", .less: "@x: 42px;", .c: "int main() { return 42; }", .cpp: "class Hello {};", .objectivec: "@interface Hello : NSObject", .java: "public class Hello {}", .kotlin: "fun hello() = 42", .go: "func main() {}", .rust: "fn main() {}", .csharp: "public class Hello {}", .ruby: "def hello; 42; end", .sql: "SELECT * FROM table_name", .php: "<?php echo 42;", .dockerfile: "FROM alpine:latest", .ini: "[section]\nx=42", .makefile: "all:\n\techo hello", .diff: "--- a.txt\n+++ b.txt\n-old\n+new", .lua: "local n = 42", .perl: "my $x = 42;", .r: "function(x) { x + 1 }", .graphql: "query { user(id: 42) { name } }"]
         XCTAssertEqual(samples.count, CodeLanguage.allCases.count - 1)
