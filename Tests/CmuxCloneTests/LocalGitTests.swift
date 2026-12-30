@@ -6,6 +6,19 @@ import Combine
 @testable import CmuxClone
 
 final class LocalGitTests: XCTestCase {
+    func testRepositoryDividerResizesFromVisibleHeightAndReservesCommitSpace() {
+        let list = RepositoryListLayout(count: 8, panelHeight: 600, changesExpanded: true)
+        XCTAssertEqual(list.height(preferred: RepositoryListLayout.defaultHeight, drag: 32), 256)
+        XCTAssertEqual(list.height(preferred: 224, drag: 500), 256)
+        XCTAssertEqual(list.height(preferred: 500, drag: -32), 224)
+        XCTAssertEqual(list.height(preferred: 224, drag: -500), 32)
+
+        let short = RepositoryListLayout(count: 20, panelHeight: 400, changesExpanded: true)
+        XCTAssertEqual(short.height(preferred: 500), 158)
+        let collapsed = RepositoryListLayout(count: 20, panelHeight: 400, changesExpanded: false)
+        XCTAssertEqual(collapsed.height(preferred: 500), 278)
+    }
+
     @MainActor func testDiscardFilePreservesStagingAndOtherRepositoryAndClearsDiff() async throws {
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("DiscardFile-" + UUID().uuidString)
         let first = try GitFixture(root: workspace.appendingPathComponent("first"))

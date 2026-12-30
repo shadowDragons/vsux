@@ -420,12 +420,32 @@ struct SidebarSectionPicker: View {
     }
 }
 
+struct RepositoryListLayout {
+    static let rowHeight: CGFloat = 32
+    static let defaultHeight = 7 * rowHeight
+    static let dividerHeight: CGFloat = 10
+
+    let count: Int
+    let panelHeight: CGFloat
+    let changesExpanded: Bool
+
+    func height(preferred: CGFloat, drag: CGFloat = 0) -> CGFloat {
+        // Leave the three headers and the commit controls reachable.
+        let available = panelHeight - 44 - 32 - 36 - Self.dividerHeight - (changesExpanded ? 120 : 0)
+        let maximum = min(CGFloat(count) * Self.rowHeight, max(Self.rowHeight, available))
+        let start = min(maximum, max(Self.rowHeight, preferred))
+        return min(maximum, max(Self.rowHeight, start + drag))
+    }
+}
+
 struct SourceControlPanel: View {
     @ObservedObject private var languagePreferences = LanguagePreferences.shared
     @ObservedObject var model: SourceControlModel
     let openFile: (URL) -> Void
     let showDiff: () -> Void
     @State private var checkoutRepository: LocalGitSnapshot?
+    @AppStorage("sourceControl.repositoryListHeight") private var preferredHeight = Double(RepositoryListLayout.defaultHeight)
+    @GestureState private var dragOffset: CGFloat = 0
     @State private var repositoriesExpanded = true
     @State private var changesExpanded = true
     @State private var stagedExpanded = true
@@ -433,6 +453,13 @@ struct SourceControlPanel: View {
 
     var body: some View {
         let _ = languagePreferences.language
+        GeometryReader { geometry in
+            panel(layout: RepositoryListLayout(count: model.repositories.count,
+                panelHeight: geometry.size.height, changesExpanded: changesExpanded))
+        }.coordinateSpace(name: "sourceControlPanel")
+    }
+
+    private func panel(layout: RepositoryListLayout) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(L("源代码管理")).font(.system(size: 13, weight: .semibold))
@@ -471,10 +498,11 @@ struct SourceControlPanel: View {
                                     checkout: { openCheckout(repository) })
                             }
                         }.padding(.horizontal, 8)
-                    }.frame(height: min(CGFloat(model.repositories.count) * 32, 224))
-                        .padding(.bottom, 8)
+                    }.frame(height: layout.height(preferred: preferredHeight, drag: dragOffset))
+                    repositoryDivider(layout)
+                } else {
+                    Divider().padding(.horizontal, 12)
                 }
-                Divider().padding(.horizontal, 12)
             }
 
             if let snapshot = model.snapshot {
@@ -515,6 +543,21 @@ struct SourceControlPanel: View {
                 Task { await model.refreshOnActivation(); await model.refreshRemoteStatuses() }
             }
             .sheet(item: $checkoutRepository) { repository in GitBranchPicker(model: model, repository: repository) }
+    }
+
+    private func repositoryDivider(_ layout: RepositoryListLayout) -> some View {
+        Divider().padding(.horizontal, 12)
+            .frame(height: RepositoryListLayout.dividerHeight)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("sourceControlPanel"))
+                .updating($dragOffset) { value, offset, _ in offset = value.translation.height }
+                .onEnded { value in
+                    preferredHeight = layout.height(preferred: preferredHeight, drag: value.translation.height)
+                })
+            .onTapGesture(count: 2) { preferredHeight = RepositoryListLayout.defaultHeight }
     }
 
     private func disclosure(_ title: String, expanded: Binding<Bool>) -> some View {
@@ -677,7 +720,7 @@ private struct GitRepositoryRow: View {
             }
             RepositoryActionsMenu(model: model, repository: repository, showDetails: showDetails)
                 .tint(selected ? Color.primary : Color.secondary)
-        }.padding(.horizontal, 8).frame(height: 32)
+        }.padding(.horizontal, 8).frame(height: RepositoryListLayout.rowHeight)
             .foregroundStyle(selected ? Color.primary : Color.secondary)
             .background(Color.primary.opacity(selected ? 0.12 : hovered ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 5))
             .onHover { hovered = $0 }.disabled(model.isBusy)

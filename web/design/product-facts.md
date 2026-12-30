@@ -112,3 +112,7 @@ Markdown preview renders Mermaid diagrams offline. Invalid diagrams keep the edi
 ## v1.1.11 release, 2026-12-29
 
 Markdown highlighting keeps underscores in identifiers and email addresses plain. Unfinished emphasis markers and HTML tags no longer change the color of later lines.
+
+## v1.1.12 release, 2026-12-30
+
+Drag the divider between Repositories and Changes in Source Control to resize the repository list. The app remembers the preferred height. Double-click the divider to restore the default.
